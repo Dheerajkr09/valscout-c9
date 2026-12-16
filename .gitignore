@@ -1,0 +1,35 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+.pytest_cache/
+.cache/
+
+# Node / Frontend
+node_modules/
+frontend/dist/
+frontend/build/
+
+# STRICTLY EXCLUDED: Proprietary GRID / Cloud9 Hackathon Data & Derived Stores
+# Never commit raw or derived hackathon data (per stl-hackathon-2026-grid-starter LICENSE.md)
+*.zst
+*.jsonl
+*.jsonl.zst
+*.parquet
+*.sqlite
+*.db
+*.duckdb
+data/
+stl-hackathon-2026-grid-starter/
+meta/
+val/
+val-ability-supplements/
+lol/
+series.csv
+*.csv
+
+# OS
+.DS_Store
+Thumbs.db
