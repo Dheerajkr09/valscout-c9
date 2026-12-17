@@ -7,8 +7,8 @@ Pro VALORANT coaches do not want a generic chatbot during pre-match prep — the
 - Where does an opponent reliably place Sentinel utility (`trapwire`, `spycam`, `alarmbot`, `razorvine`), and in how many rounds?
 - Who holds the **Operator / Outlaw / Marshal**, how does economy (`loadoutValue`) correlate with sniper buys, and do engagements peak early (`0–20s`) or late (`40s+`)?
 
-## 2. Development Workflow (PyCharm Pro 2025.2 + Structured AI Engineering)
-Developing inside **JetBrains PyCharm Pro 2025.2** alongside an AI coding workflow let us compress raw esports telemetry exploration, backend parser engineering, frontend SVG visualization, and regression testing into rapid verified iterations:
+## 2. Development Workflow (PyCharm Pro 2025.2.5 + Junie Ultimate)
+Developing inside **JetBrains PyCharm Pro 2025.2.5** alongside **JetBrains Junie Ultimate** (`All Products Pack` + `JetBrains AI Ultimate`) let us compress raw esports telemetry exploration, backend parser engineering, frontend SVG visualization, and regression testing into rapid verified iterations:
 
 ### Challenge 1: Handling Proprietary 160 GB Uncompressed Corpus Safely
 - **Constraint:** Raw VALORANT feeds expand 50–150× when decompressed and are under a strict non-redistribution license.
@@ -30,5 +30,15 @@ Developing inside **JetBrains PyCharm Pro 2025.2** alongside an AI coding workfl
 - Added **`Self-Scout vs Opponent Compare`** (`frontend/src/components/CompareView.jsx`) with Team-A-oriented Pro Head-to-Head chips, Side-by-Side Scorecards, Contested Callout Deltas, and **1-click `Copy Matchup Brief`**.
 - Integrated `frontend/dist` directly into FastAPI (`backend/main.py`) so judges can launch the complete API + UI cleanly with a single `uvicorn` command.
 
+### Challenge 5: Autonomous Agent Guidelines & Geometry Regression Tests via Junie Ultimate
+- Prompted **Junie Ultimate** inside PyCharm Pro (`c9-val-scout`) to inspect the entire backend/frontend/test suite while enforcing non-redistribution rules on the proprietary GRID corpus.
+- **Junie Outputs Verified:**
+  1. Created [`.junie/guidelines.md`](.junie/guidelines.md) documenting FastAPI launch, Vite build, pytest execution, and strict `.gitignore` rules (`stl-hackathon-2026-grid-starter`, `.zst`, `.jsonl`, `.csv`, `.cache`).
+  2. Added `test_map_callouts_haven_lotus` in `tests/test_scout.py` validating `resolve_callout` (`Haven A Site`, `Lotus C Site`) and `world_vector_to_minimap` aim-vector axis orientation across maps, then verified the test suite via Pytest.
+
+![PyCharm Pro + Junie Ultimate Session](docs/screenshots/05-pycharm-junie-ultimate.jpg)
+
+![Junie Task Completed Summary](docs/screenshots/06-junie-task-completed.png)
+
 ## 3. Verified Results
-- Automated `pytest` verification (`tests/test_scout.py`, `4/4 passed`) validates ability classification, official minimap coordinate projections (`world_to_minimap`, `resolve_callout`), round boundary integrity on real Cloud9 matches, `/api/scout` & `/api/compare` H2H score orientation, and strict `.gitignore` compliance.
+- Automated `pytest` verification (`tests/test_scout.py`, `5/5 passed` in `3.01s`) validates ability classification, official minimap coordinate & vector projections (`world_to_minimap`, `world_vector_to_minimap`, `resolve_callout`), round boundary integrity on real Cloud9 matches, `/api/scout` & `/api/compare` H2H score orientation, and strict `.gitignore` compliance.

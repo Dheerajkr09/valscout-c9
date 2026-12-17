@@ -14,7 +14,7 @@ from backend.analytics import get_filter_options
 from backend.config import classify_ability, time_bucket
 from backend.ingest import MetadataIndex, load_or_parse_series
 from backend.main import app
-from backend.map_callouts import resolve_callout, world_to_minimap
+from backend.map_callouts import resolve_callout, world_to_minimap, world_vector_to_minimap
 
 
 def test_taxonomy_and_buckets() -> None:
@@ -33,6 +33,26 @@ def test_taxonomy_and_buckets() -> None:
     mx, my = world_to_minimap("fracture", 8125.8, 3373.8)
     assert mx is not None and my is not None
     assert mx > 0.75 and 0.4 < my < 0.65  # A Site on right side of Fracture minimap
+
+
+def test_map_callouts_haven_lotus() -> None:
+    # Haven: A Site verification
+    haven_callout = resolve_callout("haven", 6309.3, -9225.7)
+    assert haven_callout == ("A Site", "A")
+    # Lotus: C Site verification
+    lotus_callout = resolve_callout("lotus", 6676.7, -4265.9)
+    assert lotus_callout == ("C Site", "C")
+
+    # Vector verification for Haven (A Long aim direction towards site)
+    # Using a simple vector for testing
+    mvx, mvy = world_vector_to_minimap("haven", 1.0, 0.0)
+    assert mvx == 0.0
+    assert mvy == -1.0  # Haven yMultiplier is negative, but sy is determined by yMultiplier sign
+
+    # Vector verification for Lotus
+    mvx_l, mvy_l = world_vector_to_minimap("lotus", 0.0, 1.0)
+    assert mvx_l == 1.0
+    assert mvy_l == 0.0
 
 
 def test_real_series_2748746_parse_and_clean_rounds() -> None:
