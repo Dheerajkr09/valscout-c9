@@ -6,6 +6,22 @@ ValScout C9 turns raw GRID VALORANT `.jsonl.zst` event feeds and 3D ability supp
 
 ---
 
+## Dashboard Gallery
+
+### 1. Official Riot Map Blueprint, Named Callouts & Pinned Telemetry (`Cloud9` on `FRACTURE`)
+![Cloud9 Fracture Callouts & Utility Heatmap](docs/screenshots/01-c9-fracture-callouts.png)
+
+### 2. Multi-Site Map Coverage & Sniper Tendency Profiler (`Cloud9` on `HAVEN`)
+![Cloud9 Haven Callouts & Operator Profiler](docs/screenshots/02-c9-haven-callouts.png)
+
+### 3. Self-Scout vs Opponent Compare Mode (`Cloud9` vs `NRG` on `FRACTURE`)
+![Cloud9 vs NRG Fracture Compare Overlay](docs/screenshots/03-compare-c9-vs-nrg-fracture.png)
+
+### 4. Cross-Map Head-to-Head Overview & Scorecard (`Cloud9` vs `G2 Esports`)
+![Cloud9 vs G2 Cross-Map Overview](docs/screenshots/04-compare-c9-vs-g2-overview.png)
+
+---
+
 ## Key Capabilities
 
 1. **Official Map Blueprints & Callout Priority Engine (`backend/analytics.py`, `backend/map_callouts.py`)**
@@ -23,7 +39,7 @@ ValScout C9 turns raw GRID VALORANT `.jsonl.zst` event feeds and 3D ability supp
    - Auto-generates **Cloud9 Self-Scout** and **Opponent Anti-Strat** insight cards citing exact evidence (`k/N rounds`, official map callout, timing peak) + counter-play recommendations, paired with click-to-pin `.map-inspector-bar` telemetry and **Copy Coach Brief**.
 
 ### Sample Verified Insight (`Cloud9` on `Fracture`, 3 Series / 66 Rounds)
-- **Utility Anchors:** `Cloud9` casts `spycam` (`placeable`, `cypher`) at **`B Tower`** `[GRID (6916, -5178)]` in `12/66 rounds (18.2%)` (`0–20s` peak), **`Attacker Bridge`** `trapwire` in `11/66 (16.7%)`, and **`B Site`** `cyber-cage` in `10/66 (15.2%)`.
+- **Utility Anchors:** `Cloud9` casts `spycam` (`placeable`, `cypher`) at **`B Tower`** `[GRID (9373, -5413)]` in `12/66 rounds (18.2%)` (`0–20s` peak), **`Attacker Bridge`** `trapwire` in `11/66 (16.7%)`, and **`B Site`** `cyber-cage` in `10/66 (15.2%)`.
 - **Operator / Sniper:** `OXY` holds `60.0%` of sniper rounds (`5/66` total rounds, avg loadout `5212` credits vs `3433` credits in non-sniper rounds, `+5.9%` round win-rate delta).
 - **Head-to-Head (`Cloud9` vs `NRG` on `Fracture`):** `2 maps played — Cloud9 2 : 0 NRG` (`13-5`, `14-12`).
 
@@ -89,6 +105,8 @@ c9-val-scout/
 │   ├── ingest.py           # zstd streaming, H2H index, parallel loader & scale guard
 │   ├── analytics.py        # Callout hotspots, compare engine, Operator profiler & insights
 │   └── main.py             # FastAPI endpoints (/api/scout, /api/compare) + static UI
+├── docs/
+│   └── screenshots/        # High-resolution dashboard screenshots for README & Devpost
 ├── frontend/               # React + Vite tactical blueprint map & compare dashboard
 └── tests/
     └── test_scout.py       # Telemetry, API & git-safety tests
