@@ -14,6 +14,7 @@ from backend.analytics import get_filter_options
 from backend.config import classify_ability, time_bucket
 from backend.ingest import MetadataIndex, load_or_parse_series
 from backend.main import app
+from backend.map_callouts import resolve_callout, world_to_minimap
 
 
 def test_taxonomy_and_buckets() -> None:
@@ -26,6 +27,12 @@ def test_taxonomy_and_buckets() -> None:
     assert time_bucket(12.4) == "0-20s"
     assert time_bucket(27.0) == "20-40s"
     assert time_bucket(45.2) == "40s+"
+    # Official Riot callout & minimap coordinate verification
+    callout = resolve_callout("fracture", 6916, -5178)
+    assert callout == ("B Main", "B")
+    mx, my = world_to_minimap("fracture", 8125.8, 3373.8)
+    assert mx is not None and my is not None
+    assert mx > 0.75 and 0.4 < my < 0.65  # A Site on right side of Fracture minimap
 
 
 def test_real_series_2748746_parse_and_clean_rounds() -> None:
@@ -100,6 +107,28 @@ def test_api_endpoints_and_cloud9_insights() -> None:
     # Regression check: empty player/agent slice still produces an informative Brief card
     empty_slice = client.get("/api/scout?team_id=79&map_name=lotus&agent=vyse&weapon=operator&player_id=10636").json()
     assert empty_slice["insights"], "Expected fallback empty-state Coach Brief card"
+
+    # Regression check: Cloud9 Fracture cast points must resolve agent (no empty '(?)')
+    assert all(pt.get("agent") for pt in report["utility"]["points"]), "Expected resolved agent on every utility cast point"
+
+    # Regression check: Cloud9 vs Opponent Compare endpoint & H2H score orientation
+    if nrg:
+        cmp_resp = client.get(f"/api/compare?team_a_id=79&team_b_id={nrg['team_id']}&map_name=fracture")
+        assert cmp_resp.status_code == 200
+        cmp_json = cmp_resp.json()
+        assert cmp_json["team_a"]["summary"]["team_name"] == "Cloud9"
+        assert cmp_json["team_b"]["summary"]["team_name"] == "NRG"
+        assert cmp_json["callout_deltas"], "Expected side-by-side callout comparison rows"
+        assert cmp_json["matchup_edges"], "Expected Cloud9 vs Opponent matchup edge insights"
+        for m in cmp_json["head_to_head"]["recent_matches"]:
+            if m["winner"] == "a":
+                assert int(m["team_a_score"]) > int(m["team_b_score"])
+            elif m["winner"] == "b":
+                assert int(m["team_b_score"]) > int(m["team_a_score"])
+
+    # Regression check: limit_series / unfiltered cap guard
+    capped = client.get("/api/scout?team_id=all&map_name=all&limit_series=5").json()
+    assert capped["summary"]["series_analyzed"] <= 5
 
 
 def test_no_proprietary_data_tracked_in_git() -> None:

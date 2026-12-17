@@ -1,4 +1,4 @@
-"""Tactical scouting aggregations: Utility Placement, Operator Profiler & Anti-Strat Engine."""
+"""Tactical scouting aggregations: Official Map Callouts, Operator Profiler & Compare Engine."""
 
 from __future__ import annotations
 
@@ -7,11 +7,13 @@ from collections import Counter, defaultdict
 from typing import Any
 
 from .config import ABILITY_AGENT_FALLBACK, CATEGORY_PRIORITY, SNIPER_WEAPONS, time_bucket
-from .ingest import MetadataIndex, load_or_parse_series
-
-
-def _clean_team(name: str) -> str:
-    return re.sub(r"\s*\(\d+\)$", "", name or "").strip()
+from .ingest import MetadataIndex, load_series_batch
+from .map_callouts import (
+    get_map_landmarks,
+    resolve_callout,
+    world_to_minimap,
+    world_vector_to_minimap,
+)
 
 BUCKET_READABLE = {
     "pre-round": "buy-phase (pre-round)",
@@ -19,6 +21,12 @@ BUCKET_READABLE = {
     "20-40s": "mid-round (20-40s)",
     "40s+": "late-round (40s+)",
 }
+
+DEFAULT_UNFILTERED_SERIES_CAP = 30
+
+
+def _clean_team(name: str) -> str:
+    return re.sub(r"\s*\(\d+\)$", "", name or "").strip()
 
 
 def get_filter_options(index: MetadataIndex) -> dict[str, Any]:
@@ -45,7 +53,8 @@ def get_filter_options(index: MetadataIndex) -> dict[str, Any]:
     teams = [
         {
             "team_id": tid,
-            "name": index.teams.get(tid, {}).get("name", tid),
+            "name": _clean_team(index.teams.get(tid, {}).get("name", tid)),
+            "raw_name": index.teams.get(tid, {}).get("name", tid),
             "is_cloud9": "cloud9" in index.teams.get(tid, {}).get("name", "").lower(),
             "local_maps": count,
             "maps": [m for m, _ in team_maps[tid].most_common()],
@@ -91,8 +100,7 @@ def _round_matches_filters(
     return True
 
 
-def _zone_label(nx: float, ny: float) -> str:
-    """Convert normalized [0,1] map coords into readable tactical quadrant coordinates."""
+def _fallback_zone_label(nx: float, ny: float) -> str:
     col = min(9, max(0, int(nx * 10)))
     row = min(9, max(0, int(ny * 10)))
     v_label = "North" if ny >= 0.66 else ("South" if ny <= 0.33 else "Mid")
@@ -111,27 +119,35 @@ def build_scouting_report(
     patch: str = "all",
     player_id: str = "all",
     time_window: str = "all",
+    limit_series: int | None = None,
 ) -> dict[str, Any]:
-    """Compute Utility Placement, Operator Tendencies, and Anti-Strat Insights."""
-    series_ids = index.get_local_series_for_filters(
-        team_id=None if (not team_id or team_id == "all") else team_id,
-        map_name=None if (not map_name or map_name == "all") else map_name,
+    """Compute Utility Placement, Official Map Callouts, Operator Tendencies & Insights."""
+    is_unfiltered_team = not team_id or team_id == "all"
+    effective_cap = (
+        limit_series
+        if limit_series is not None
+        else (DEFAULT_UNFILTERED_SERIES_CAP if is_unfiltered_team else None)
     )
+    series_ids, total_matching_series, is_sampled = index.select_series_with_guard(
+        team_id=None if is_unfiltered_team else team_id,
+        map_name=None if (not map_name or map_name == "all") else map_name,
+        max_series=effective_cap,
+    )
+
+    series_batch = load_series_batch(series_ids, index)
 
     total_rounds = 0
     map_round_totals: Counter[str] = Counter()
     maps_seen: set[str] = set()
     players_seen: dict[str, dict[str, str]] = {}
 
-    # Utility aggregations
     util_points: list[dict[str, Any]] = []
     total_plotted_candidates = 0
     ability_counts: Counter[tuple[str, str]] = Counter()
     ability_rounds: dict[tuple[str, str], set[str]] = defaultdict(set)
     ability_agents: dict[tuple[str, str], Counter[str]] = defaultdict(Counter)
-    zone_buckets: dict[tuple[str, int, int], list[dict[str, Any]]] = defaultdict(list)
+    callout_buckets: dict[tuple[str, str, str], list[dict[str, Any]]] = defaultdict(list)
 
-    # Operator/Sniper aggregations
     sniper_rounds_set: set[str] = set()
     sniper_round_wins = 0
     non_sniper_round_wins = 0
@@ -139,14 +155,12 @@ def build_scouting_report(
     sniper_loadouts: list[float] = []
     non_sniper_loadouts: list[float] = []
     player_op_rounds: dict[str, dict[str, Any]] = {}
-    # Keep timing distribution across ALL post-freeze windows unless filtered only on map markers
     timing_counts: Counter[str] = Counter({"0-20s": 0, "20-40s": 0, "40s+": 0})
     sniper_positions: list[dict[str, Any]] = []
 
     target_weapons = SNIPER_WEAPONS if weapon == "all" else {weapon.lower()}
 
-    for sid in series_ids:
-        sdata = load_or_parse_series(sid, index)
+    for sdata in series_batch:
         for game in sdata.get("games") or []:
             gid = game["game_id"]
             gmap = (game.get("map") or "").lower()
@@ -157,7 +171,7 @@ def build_scouting_report(
                 if agent != "all":
                     agent_present = any(
                         p.get("agent") == agent.lower()
-                        and (not team_id or team_id == "all" or p.get("team_id") == team_id)
+                        and (is_unfiltered_team or p.get("team_id") == team_id)
                         and (side == "all" or p.get("side") == side.lower())
                         for p in (rnd.get("players") or {}).values()
                     )
@@ -171,22 +185,32 @@ def build_scouting_report(
                     map_round_totals[gmap] += 1
 
                 for pid, p in (rnd.get("players") or {}).items():
-                    if (not team_id or team_id == "all" or p.get("team_id") == team_id) and (
+                    if (is_unfiltered_team or p.get("team_id") == team_id) and (
                         side == "all" or p.get("side") == side.lower()
                     ):
                         players_seen[pid] = {
                             "player_id": pid,
                             "player_name": p.get("player_name", pid),
-                            "team_name": p.get("team_name", ""),
+                            "team_name": _clean_team(p.get("team_name", "")),
                         }
 
-                # Utility events
+                round_player_agents = {
+                    pid: p.get("agent", "")
+                    for pid, p in (rnd.get("players") or {}).items()
+                    if p.get("agent")
+                }
+
                 for u in rnd.get("utility_events") or []:
-                    if team_id and team_id != "all" and u.get("team_id") != team_id:
+                    if not is_unfiltered_team and u.get("team_id") != team_id:
                         continue
                     if side != "all" and u.get("side") != side.lower():
                         continue
-                    if agent != "all" and u.get("agent") != agent.lower():
+                    resolved_agent = (
+                        u.get("agent")
+                        or round_player_agents.get(u.get("player_id") or "", "")
+                        or ABILITY_AGENT_FALLBACK.get(u.get("ability") or "", "")
+                    )
+                    if agent != "all" and resolved_agent != agent.lower():
                         continue
                     if player_id != "all" and u.get("player_id") != player_id:
                         continue
@@ -199,31 +223,49 @@ def build_scouting_report(
                     ab_key = (u.get("ability") or "unknown", u.get("category") or "other")
                     ability_counts[ab_key] += 1
                     ability_rounds[ab_key].add(round_uid)
-                    if u.get("agent"):
-                        ability_agents[ab_key][u["agent"]] += 1
+                    if resolved_agent:
+                        ability_agents[ab_key][resolved_agent] += 1
 
-                    if u.get("nx") is not None and u.get("ny") is not None:
-                        gx = min(9, max(0, int(u["nx"] * 10)))
-                        gy = min(9, max(0, int(u["ny"] * 10)))
+                    mx, my = world_to_minimap(gmap, u.get("x"), u.get("y"))
+                    if mx is None and u.get("nx") is not None and u.get("ny") is not None:
+                        mx, my = u["nx"], round(1.0 - u["ny"], 4)
+                    mvx, mvy = world_vector_to_minimap(gmap, u.get("vx"), u.get("vy"))
+                    resolved = resolve_callout(gmap, u.get("x"), u.get("y"))
+
+                    if mx is not None and my is not None:
+                        if resolved:
+                            callout_name, super_region = resolved
+                        else:
+                            callout_name = _fallback_zone_label(
+                                u.get("nx") or mx, u.get("ny") or (1.0 - my)
+                            )
+                            super_region = "Map"
+
                         rec = {
                             **u,
+                            "agent": resolved_agent,
                             "map": gmap,
+                            "mx": mx,
+                            "my": my,
+                            "mvx": mvx,
+                            "mvy": mvy,
+                            "callout": callout_name,
+                            "super_region": super_region,
                             "round_uid": round_uid,
                             "round_number": int(rnum_str),
                             "time_bucket": tb_val,
                         }
-                        zone_buckets[(gmap, gx, gy)].append(rec)
+                        callout_buckets[(gmap, callout_name, super_region)].append(rec)
                         total_plotted_candidates += 1
                         if len(util_points) < 1500:
                             util_points.append(rec)
 
-                # Sniper holders & economy/win comparison
                 round_has_sniper = False
                 holders = [
                     h
                     for h in (rnd.get("sniper_holders") or [])
                     if h.get("weapon") in target_weapons
-                    and (not team_id or team_id == "all" or h.get("team_id") == team_id)
+                    and (is_unfiltered_team or h.get("team_id") == team_id)
                     and (side == "all" or h.get("side") == side.lower())
                     and (agent == "all" or h.get("agent") == agent.lower())
                     and (player_id == "all" or h.get("player_id") == player_id)
@@ -237,7 +279,7 @@ def build_scouting_report(
                         player_op_rounds[pid] = {
                             "player_id": pid,
                             "player_name": h.get("player_name", pid),
-                            "team_name": h.get("team_name", ""),
+                            "team_name": _clean_team(h.get("team_name", "")),
                             "agents": Counter(),
                             "weapons": Counter(),
                             "rounds_held": 0,
@@ -259,7 +301,7 @@ def build_scouting_report(
                 winner = rnd.get("winner_team_id")
                 focus_team_ids = (
                     [team_id]
-                    if (team_id and team_id != "all")
+                    if not is_unfiltered_team
                     else [
                         tid
                         for tid, tinfo in (rnd.get("teams") or {}).items()
@@ -282,12 +324,10 @@ def build_scouting_report(
                         if won:
                             non_sniper_round_wins += 1
 
-                # Sniper combat events: compute overall timing distribution independently of time_window,
-                # while filtering map markers & kill stats cleanly when time_window != 'all'
                 for se in rnd.get("sniper_events") or []:
                     if se.get("weapon") not in target_weapons:
                         continue
-                    if team_id and team_id != "all" and se.get("team_id") != team_id:
+                    if not is_unfiltered_team and se.get("team_id") != team_id:
                         continue
                     if side != "all" and se.get("side") != side.lower():
                         continue
@@ -312,30 +352,36 @@ def build_scouting_report(
                         else:
                             player_op_rounds[pid]["damage_events"] += 1
 
-                    if se.get("nx") is not None and se.get("ny") is not None:
+                    mx, my = world_to_minimap(gmap, se.get("x"), se.get("y"))
+                    if mx is None and se.get("nx") is not None and se.get("ny") is not None:
+                        mx, my = se["nx"], round(1.0 - se["ny"], 4)
+                    resolved = resolve_callout(gmap, se.get("x"), se.get("y"))
+                    if mx is not None and my is not None:
                         sniper_positions.append(
                             {
                                 **se,
                                 "map": gmap,
+                                "mx": mx,
+                                "my": my,
+                                "callout": resolved[0] if resolved else "",
+                                "super_region": resolved[1] if resolved else "",
                                 "round_number": int(rnum_str),
                                 "time_bucket": tb,
                             }
                         )
 
-    # Build hotspot clusters using PER-MAP round totals so single-map percentages stay accurate in All Maps mode
     hotspots: list[dict[str, Any]] = []
-    for (gmap, gx, gy), items in zone_buckets.items():
+    for (gmap, callout_name, super_region), items in callout_buckets.items():
         map_total_rnds = max(1, map_round_totals.get(gmap, total_rounds))
         ab_counter = Counter((i["ability"], i["category"]) for i in items)
         dom_ab, dom_cat = ab_counter.most_common(1)[0][0]
-        # Attribute dominant_agent strictly from casts of dom_ab (fixes e.g. Omen/recon-bolt mismatch)
         matching_items = [i for i in items if i["ability"] == dom_ab]
         distinct_rounds = len({i["round_uid"] for i in matching_items})
         dom_agent = Counter(i["agent"] for i in matching_items if i.get("agent")).most_common(1)
         dom_side = Counter(i["side"] for i in matching_items if i.get("side")).most_common(1)
         dom_tb = Counter(i["time_bucket"] for i in matching_items).most_common(1)
-        avg_nx = sum(i["nx"] for i in matching_items) / len(matching_items)
-        avg_ny = sum(i["ny"] for i in matching_items) / len(matching_items)
+        avg_mx = sum(i["mx"] for i in matching_items) / len(matching_items)
+        avg_my = sum(i["my"] for i in matching_items) / len(matching_items)
         raw_xs = [i["x"] for i in matching_items if i.get("x") is not None]
         raw_ys = [i["y"] for i in matching_items if i.get("y") is not None]
         avg_x = sum(raw_xs) / max(1, len(raw_xs))
@@ -349,12 +395,14 @@ def build_scouting_report(
         hotspots.append(
             {
                 "map": gmap,
-                "zone_label": _zone_label(avg_nx, avg_ny),
-                "norm_x": round(avg_nx, 3),
-                "norm_y": round(avg_ny, 3),
+                "zone_label": callout_name,
+                "super_region": super_region,
+                "norm_x": round(avg_mx, 4),
+                "norm_y": round(avg_my, 4),
                 "raw_x": round(avg_x, 0),
                 "raw_y": round(avg_y, 0),
                 "casts": len(matching_items),
+                "total_zone_casts": len(items),
                 "rounds_used": distinct_rounds,
                 "total_rounds": map_total_rnds,
                 "pct_of_rounds": pct,
@@ -380,7 +428,7 @@ def build_scouting_report(
             "category": cat,
             "agent": ability_agents[(ab, cat)].most_common(1)[0][0]
             if ability_agents[(ab, cat)]
-            else "",
+            else ABILITY_AGENT_FALLBACK.get(ab, ""),
             "casts": cnt,
             "rounds_used": len(ability_rounds[(ab, cat)]),
             "pct_of_rounds": round(
@@ -389,31 +437,28 @@ def build_scouting_report(
         }
         for (ab, cat), cnt in ability_counts.items()
     ]
-    # Monotonic ordering by round frequency so bar lengths flow cleanly from longest down
     ability_breakdown.sort(key=lambda x: (-x["pct_of_rounds"], -x["casts"]))
 
-    # Build Operator summary
     sniper_rounds_count = len(sniper_rounds_set)
     total_holder_rounds = sum(p["rounds_held"] for p in player_op_rounds.values())
-    op_players = []
-    for p in player_op_rounds.values():
-        op_players.append(
-            {
-                "player_id": p["player_id"],
-                "player_name": p["player_name"],
-                "team_name": p["team_name"],
-                "agents": [a for a, _ in p["agents"].most_common()],
-                "weapons": dict(p["weapons"]),
-                "rounds_held": p["rounds_held"],
-                "share_pct": round(
-                    100.0 * p["rounds_held"] / max(1, total_holder_rounds), 1
-                ),
-                "mid_round_pickups": p["mid_round_pickups"],
-                "kills": p["kills"],
-                "first_kills": p["first_kills"],
-                "damage_events": p["damage_events"],
-            }
-        )
+    op_players = [
+        {
+            "player_id": p["player_id"],
+            "player_name": p["player_name"],
+            "team_name": p["team_name"],
+            "agents": [a for a, _ in p["agents"].most_common()],
+            "weapons": dict(p["weapons"]),
+            "rounds_held": p["rounds_held"],
+            "share_pct": round(
+                100.0 * p["rounds_held"] / max(1, total_holder_rounds), 1
+            ),
+            "mid_round_pickups": p["mid_round_pickups"],
+            "kills": p["kills"],
+            "first_kills": p["first_kills"],
+            "damage_events": p["damage_events"],
+        }
+        for p in player_op_rounds.values()
+    ]
     op_players.sort(key=lambda p: (-p["rounds_held"], -p["kills"]))
 
     possession_pattern = "No sniper data in current filter"
@@ -479,16 +524,24 @@ def build_scouting_report(
         op_profile=op_profile,
     )
 
+    map_overlay = (
+        get_map_landmarks(map_name)
+        if (map_name and map_name != "all")
+        else None
+    )
+
     return {
         "summary": {
             "team_id": team_id or "all",
-            "team_name": index.teams.get(team_id, {}).get("name", "All Teams")
-            if (team_id and team_id != "all")
+            "team_name": _clean_team(index.teams.get(team_id, {}).get("name", "All Teams"))
+            if not is_unfiltered_team
             else "All Loaded Teams",
             "map_name": map_name or "all",
             "side": side,
             "time_window": time_window,
             "series_analyzed": len(series_ids),
+            "series_total_matching": total_matching_series,
+            "sampled": is_sampled,
             "maps_analyzed": sorted(maps_seen),
             "rounds_analyzed": total_rounds,
             "total_utility_casts": sum(ability_counts.values()),
@@ -497,6 +550,7 @@ def build_scouting_report(
                 cnt for (_, cat), cnt in ability_counts.items() if cat == "placeable"
             ),
         },
+        "map_overlay": map_overlay,
         "available_players": sorted(
             players_seen.values(), key=lambda p: p["player_name"].lower()
         ),
@@ -558,7 +612,7 @@ def _generate_coach_insights(
         insights.append(
             {
                 "type": "utility",
-                "title": f"[{mode_tag}] High-Frequency {top_spot['dominant_ability'].title()}{agent_lbl} on {top_spot['map'].title()}",
+                "title": f"[{mode_tag}] High-Frequency {top_spot['dominant_ability'].title()}{agent_lbl} at {top_spot['map'].title()} • {top_spot['zone_label']}",
                 "evidence": (
                     f"{tname} deploys {top_spot['dominant_ability']} ({top_spot['category']}) at "
                     f"{top_spot['zone_label']} [GRID ({int(top_spot['raw_x'])}, {int(top_spot['raw_y'])})] "
@@ -616,7 +670,6 @@ def _generate_coach_insights(
             }
         )
 
-    # Pick next distinct tactical insight (recon or secondary hotspot) avoiding duplicate of Brief #1
     secondary_candidates = [
         h
         for h in hotspots
@@ -631,7 +684,7 @@ def _generate_coach_insights(
         insights.append(
             {
                 "type": "recon" if r0["category"] == "recon" else "utility",
-                "title": f"[{mode_tag}] {r0['category'].title()} Tendency: {r0['dominant_ability'].title()} on {r0['map'].title()}",
+                "title": f"[{mode_tag}] {r0['category'].title()} Tendency: {r0['dominant_ability'].title()} at {r0['map'].title()} • {r0['zone_label']}",
                 "evidence": (
                     f"{agent_name} uses {r0['dominant_ability']} at {r0['zone_label']} in "
                     f"{r0['rounds_used']}/{r0['total_rounds']} {r0['map'].title()} rounds ({r0['pct_of_rounds']}%) "
@@ -657,3 +710,135 @@ def _generate_coach_insights(
         )
 
     return insights
+
+
+def build_compare_report(
+    index: MetadataIndex,
+    team_a_id: str = "79",
+    team_b_id: str = "97",
+    map_name: str = "all",
+    side: str = "all",
+    category: str = "all",
+    weapon: str = "all",
+    time_window: str = "all",
+) -> dict[str, Any]:
+    """Compare Cloud9 Self-Scout vs an Opponent team side-by-side on identical filters."""
+    rep_a = build_scouting_report(
+        index=index,
+        team_id=team_a_id,
+        map_name=map_name,
+        side=side,
+        category=category,
+        weapon=weapon,
+        time_window=time_window,
+    )
+    rep_b = build_scouting_report(
+        index=index,
+        team_id=team_b_id,
+        map_name=map_name,
+        side=side,
+        category=category,
+        weapon=weapon,
+        time_window=time_window,
+    )
+    h2h = index.get_head_to_head(team_a_id, team_b_id, map_name)
+
+    name_a = rep_a["summary"]["team_name"]
+    name_b = rep_b["summary"]["team_name"]
+
+    # Build aligned callout contention table across shared (map, callout) locations
+    hs_a = {(h["map"], h["zone_label"]): h for h in rep_a["utility"]["hotspots"]}
+    hs_b = {(h["map"], h["zone_label"]): h for h in rep_b["utility"]["hotspots"]}
+    all_keys = set(hs_a.keys()) | set(hs_b.keys())
+
+    callout_deltas: list[dict[str, Any]] = []
+    for k in all_keys:
+        ha = hs_a.get(k)
+        hb = hs_b.get(k)
+        pct_a = ha["pct_of_rounds"] if ha else 0.0
+        pct_b = hb["pct_of_rounds"] if hb else 0.0
+        callout_deltas.append(
+            {
+                "map": k[0],
+                "callout": k[1],
+                "super_region": (ha or hb)["super_region"],
+                "team_a_pct": pct_a,
+                "team_a_ability": ha["dominant_ability"] if ha else "—",
+                "team_a_agent": ha["dominant_agent"] if ha else "",
+                "team_a_cat": ha["category"] if ha else "other",
+                "team_b_pct": pct_b,
+                "team_b_ability": hb["dominant_ability"] if hb else "—",
+                "team_b_agent": hb["dominant_agent"] if hb else "",
+                "team_b_cat": hb["category"] if hb else "other",
+                "diff_pct": round(pct_a - pct_b, 1),
+                "combined_pct": round(pct_a + pct_b, 1),
+            }
+        )
+    callout_deltas.sort(key=lambda r: -r["combined_pct"])
+
+    # Generate concise matchup edges
+    sum_a, sum_b = rep_a["summary"], rep_b["summary"]
+    op_a, op_b = rep_a["operator_profile"], rep_b["operator_profile"]
+
+    place_per_rnd_a = round(sum_a["placeable_casts"] / max(1, sum_a["rounds_analyzed"]), 2)
+    place_per_rnd_b = round(sum_b["placeable_casts"] / max(1, sum_b["rounds_analyzed"]), 2)
+
+    matchup_edges: list[dict[str, str]] = []
+    if sum_a["rounds_analyzed"] > 0 and sum_b["rounds_analyzed"] > 0:
+        anchor_a = rep_a["utility"]["hotspots"][0] if rep_a["utility"]["hotspots"] else None
+        anchor_b = rep_b["utility"]["hotspots"][0] if rep_b["utility"]["hotspots"] else None
+        if anchor_a and anchor_b:
+            matchup_edges.append(
+                {
+                    "type": "utility",
+                    "title": f"Sentinel / Utility Priority Edge: {name_a} vs {name_b}",
+                    "evidence": (
+                        f"{name_a} averages {place_per_rnd_a} placeables/round (top zone: {anchor_a['map'].title()} {anchor_a['zone_label']} "
+                        f"@ {anchor_a['pct_of_rounds']}% via {anchor_a['dominant_ability']}). "
+                        f"{name_b} averages {place_per_rnd_b} placeables/round (top zone: {anchor_b['map'].title()} {anchor_b['zone_label']} "
+                        f"@ {anchor_b['pct_of_rounds']}% via {anchor_b['dominant_ability']})."
+                    ),
+                    "anti_strat": (
+                        f"Gameplan: Respect {name_b}'s setup at {anchor_b['zone_label']} ({anchor_b['dominant_ability']}) while varying {name_a}'s own {anchor_a['zone_label']} anchor to avoid counter-strats."
+                    ),
+                }
+            )
+
+        lead_a = op_a["players"][0]["player_name"] if op_a["players"] else "None"
+        lead_b = op_b["players"][0]["player_name"] if op_b["players"] else "None"
+        matchup_edges.append(
+            {
+                "type": "operator",
+                "title": f"Sniper Matchup: {lead_a} ({op_a['sniper_rate_pct']}%) vs {lead_b} ({op_b['sniper_rate_pct']}%)",
+                "evidence": (
+                    f"{name_a} runs snipers in {op_a['sniper_rate_pct']}% of rounds (Win Rate: {op_a['win_rate_with_sniper_pct']}%, avg {int(op_a['avg_loadout_sniper_rounds'])} cr) "
+                    f"vs {name_b} at {op_b['sniper_rate_pct']}% (Win Rate: {op_b['win_rate_with_sniper_pct']}%, avg {int(op_b['avg_loadout_sniper_rounds'])} cr)."
+                ),
+                "anti_strat": (
+                    f"Gameplan: When facing {name_b} near {int(op_b['avg_loadout_sniper_rounds'])} cr buy rounds, track {lead_b}'s early sightlines and save flash/recon utility."
+                ),
+            }
+        )
+
+    return {
+        "team_a": {
+            "summary": sum_a,
+            "operator_profile": op_a,
+            "top_hotspots": rep_a["utility"]["hotspots"][:6],
+            "placeables_per_round": place_per_rnd_a,
+            "points": rep_a["utility"]["points"][:600],
+        },
+        "team_b": {
+            "summary": sum_b,
+            "operator_profile": op_b,
+            "top_hotspots": rep_b["utility"]["hotspots"][:6],
+            "placeables_per_round": place_per_rnd_b,
+            "points": rep_b["utility"]["points"][:600],
+        },
+        "head_to_head": h2h,
+        "callout_deltas": callout_deltas[:15],
+        "matchup_edges": matchup_edges,
+        "map_overlay": get_map_landmarks(map_name)
+        if (map_name and map_name != "all")
+        else None,
+    }

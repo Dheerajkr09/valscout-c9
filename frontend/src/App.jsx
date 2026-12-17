@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import CompareView from "./components/CompareView";
 import TacticalMap, { CATEGORY_COLORS } from "./components/TacticalMap";
 
 const API_BASE =
@@ -9,9 +10,11 @@ function cleanTeamName(name) {
 }
 
 export default function App() {
+  const [mode, setMode] = useState("single"); // "single" | "compare"
   const [filterOpts, setFilterOpts] = useState(null);
   const [filters, setFilters] = useState({
     team_id: "79",
+    opponent_id: "97",
     map_name: "fracture",
     side: "all",
     agent: "all",
@@ -22,6 +25,7 @@ export default function App() {
     time_window: "all",
   });
   const [report, setReport] = useState(null);
+  const [compareData, setCompareData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [selectedHotspot, setSelectedHotspot] = useState(null);
@@ -32,7 +36,13 @@ export default function App() {
     const controller = new AbortController();
     fetch(`${API_BASE}/api/filters`, { signal: controller.signal })
       .then((r) => r.json())
-      .then((data) => setFilterOpts(data))
+      .then((data) => {
+        setFilterOpts(data);
+        const nonC9 = (data.teams || []).find((t) => !t.is_cloud9);
+        if (nonC9) {
+          setFilters((prev) => ({ ...prev, opponent_id: nonC9.team_id }));
+        }
+      })
       .catch((err) => {
         if (err.name !== "AbortError") {
           setError(`Failed to load filters: ${err.message}`);
@@ -43,34 +53,62 @@ export default function App() {
 
   useEffect(() => {
     const controller = new AbortController();
-    const params = new URLSearchParams(filters);
     setLoading(true);
     setError("");
-    fetch(`${API_BASE}/api/scout?${params.toString()}`, {
-      signal: controller.signal,
-    })
-      .then((r) => {
-        if (!r.ok) throw new Error(`HTTP ${r.status}`);
-        return r.json();
+
+    if (mode === "single") {
+      const { opponent_id, ...scoutParams } = filters;
+      const params = new URLSearchParams(scoutParams);
+      fetch(`${API_BASE}/api/scout?${params.toString()}`, {
+        signal: controller.signal,
       })
-      .then((data) => {
-        setReport(data);
-        setSelectedHotspot(null);
-        setShowAllOpPlayers(false);
-      })
-      .catch((err) => {
-        if (err.name !== "AbortError") {
-          setError(`Scouting query error: ${err.message}`);
-        }
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) {
-          setLoading(false);
-        }
+        .then((r) => {
+          if (!r.ok) throw new Error(`HTTP ${r.status}`);
+          return r.json();
+        })
+        .then((data) => {
+          setReport(data);
+          setSelectedHotspot(null);
+          setShowAllOpPlayers(false);
+        })
+        .catch((err) => {
+          if (err.name !== "AbortError") {
+            setError(`Scouting query error: ${err.message}`);
+          }
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setLoading(false);
+        });
+    } else {
+      const params = new URLSearchParams({
+        team_a_id: filters.team_id === "all" ? "79" : filters.team_id,
+        team_b_id: filters.opponent_id,
+        map_name: filters.map_name,
+        side: filters.side,
+        category: filters.category,
+        weapon: filters.weapon,
+        time_window: filters.time_window,
       });
+      fetch(`${API_BASE}/api/compare?${params.toString()}`, {
+        signal: controller.signal,
+      })
+        .then((r) => {
+          if (!r.ok) throw new Error(`HTTP ${r.status}`);
+          return r.json();
+        })
+        .then((data) => setCompareData(data))
+        .catch((err) => {
+          if (err.name !== "AbortError") {
+            setError(`Compare query error: ${err.message}`);
+          }
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setLoading(false);
+        });
+    }
 
     return () => controller.abort();
-  }, [filters]);
+  }, [filters, mode]);
 
   const updateFilter = (key, value) => {
     setFilters((prev) => {
@@ -94,15 +132,34 @@ export default function App() {
   };
 
   const teams = filterOpts?.teams || [];
-  const quickTeams = teams.slice(0, 6);
   const selectedTeamObj = teams.find((t) => t.team_id === filters.team_id);
+  const priorityRivals = ["NRG", "G2 Esports", "Sentinels", "100 Thieves", "Evil Geniuses", "LOUD"];
+  const quickTeams =
+    mode === "compare"
+      ? [
+          ...priorityRivals
+            .map((name) => teams.find((t) => cleanTeamName(t.name) === name))
+            .filter(Boolean),
+          ...teams.filter((t) => !priorityRivals.includes(cleanTeamName(t.name))),
+        ]
+          .filter(
+            (t) =>
+              t.team_id !== filters.team_id &&
+              !(selectedTeamObj?.is_cloud9 && t.is_cloud9)
+          )
+          .slice(0, 6)
+      : teams.slice(0, 6);
   const availableMaps =
-    selectedTeamObj?.maps?.length && filters.team_id !== "all"
+    mode === "single" && selectedTeamObj?.maps?.length && filters.team_id !== "all"
       ? selectedTeamObj.maps
       : filterOpts?.maps || [];
 
-  const summary = report?.summary;
-  const op = report?.operator_profile;
+  const summary =
+    mode === "single" ? report?.summary : compareData?.team_a?.summary;
+  const op =
+    mode === "single"
+      ? report?.operator_profile
+      : compareData?.team_a?.operator_profile;
   const hotspots = report?.utility?.hotspots || [];
   const breakdown = report?.utility?.ability_breakdown || [];
   const visibleOpPlayers =
@@ -148,7 +205,7 @@ export default function App() {
               ValScout C9 — VALORANT Tactical Scouting & Operator Profiler
             </h1>
             <p className="brand-sub">
-              Coach-ready utility heatmaps, placeable anchors & sniper timing powered by GRID + 3D Ability Supplements
+              Official map blueprints, pro site callouts, Sentinel anchors & self-scout vs opponent comparisons
             </p>
           </div>
         </div>
@@ -178,32 +235,76 @@ export default function App() {
       </header>
 
       <section className="filter-panel">
-        <div className="preset-row">
-          <span className="preset-label">Quick Teams:</span>
-          {quickTeams.map((t) => (
+        <div className="mode-bar">
+          <div className="mode-tabs" role="tablist" aria-label="Scouting View Mode">
             <button
-              key={t.team_id}
               type="button"
-              className={`preset-btn ${filters.team_id === t.team_id ? "active" : ""}`}
-              onClick={() => updateFilter("team_id", t.team_id)}
+              role="tab"
+              aria-selected={mode === "single"}
+              className={`mode-tab ${mode === "single" ? "active" : ""}`}
+              onClick={() => setMode("single")}
             >
-              {t.is_cloud9
-                ? `★ ${cleanTeamName(t.name)} (Self-Scout)`
-                : cleanTeamName(t.name)}
+              Single Team Scout
             </button>
-          ))}
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === "compare"}
+              className={`mode-tab ${mode === "compare" ? "active" : ""}`}
+              onClick={() => {
+                if (filters.team_id === "all") updateFilter("team_id", "79");
+                setMode("compare");
+              }}
+            >
+              Self-Scout vs Opponent Compare
+            </button>
+          </div>
+
+          {summary?.sampled && (
+            <span className="scale-pill mono">
+              Fast Sample: latest {summary.series_analyzed} / {summary.series_total_matching} matching series (pick 1 team for 100%)
+            </span>
+          )}
+        </div>
+
+        <div className="preset-row">
+          <span className="preset-label">
+            {mode === "compare" ? "Quick Opponents:" : "Quick Teams:"}
+          </span>
+          {quickTeams.map((t) => {
+            const isSelected =
+              mode === "compare"
+                ? filters.opponent_id === t.team_id
+                : filters.team_id === t.team_id;
+            return (
+              <button
+                key={t.team_id}
+                type="button"
+                className={`preset-btn ${isSelected ? "active" : ""}`}
+                onClick={() =>
+                  updateFilter(mode === "compare" ? "opponent_id" : "team_id", t.team_id)
+                }
+              >
+                {mode === "single" && t.is_cloud9
+                  ? `★ ${cleanTeamName(t.name)} (Self-Scout)`
+                  : cleanTeamName(t.name)}
+              </button>
+            );
+          })}
         </div>
 
         <div className="filter-grid">
           <div className="field">
-            <label htmlFor="filter-team">Team</label>
+            <label htmlFor="filter-team">
+              {mode === "compare" ? "Team A (Primary)" : "Team"}
+            </label>
             <select
               id="filter-team"
               name="team_id"
-              value={filters.team_id}
+              value={mode === "compare" && filters.team_id === "all" ? "79" : filters.team_id}
               onChange={(e) => updateFilter("team_id", e.target.value)}
             >
-              <option value="all">All Teams</option>
+              {mode === "single" && <option value="all">All Teams</option>}
               {teams.map((t) => (
                 <option key={t.team_id} value={t.team_id}>
                   {cleanTeamName(t.name)}
@@ -211,6 +312,24 @@ export default function App() {
               ))}
             </select>
           </div>
+
+          {mode === "compare" && (
+            <div className="field">
+              <label htmlFor="filter-opponent">Team B (Opponent)</label>
+              <select
+                id="filter-opponent"
+                name="opponent_id"
+                value={filters.opponent_id}
+                onChange={(e) => updateFilter("opponent_id", e.target.value)}
+              >
+                {teams.map((t) => (
+                  <option key={t.team_id} value={t.team_id}>
+                    {cleanTeamName(t.name)}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           <div className="field">
             <label htmlFor="filter-map">Map</label>
@@ -260,22 +379,24 @@ export default function App() {
             </select>
           </div>
 
-          <div className="field">
-            <label htmlFor="filter-agent">Agent</label>
-            <select
-              id="filter-agent"
-              name="agent"
-              value={filters.agent}
-              onChange={(e) => updateFilter("agent", e.target.value)}
-            >
-              <option value="all">All Agents</option>
-              {(filterOpts?.agents || []).map((a) => (
-                <option key={a} value={a}>
-                  {a.toUpperCase()}
-                </option>
-              ))}
-            </select>
-          </div>
+          {mode === "single" && (
+            <div className="field">
+              <label htmlFor="filter-agent">Agent</label>
+              <select
+                id="filter-agent"
+                name="agent"
+                value={filters.agent}
+                onChange={(e) => updateFilter("agent", e.target.value)}
+              >
+                <option value="all">All Agents</option>
+                {(filterOpts?.agents || []).map((a) => (
+                  <option key={a} value={a}>
+                    {a.toUpperCase()}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           <div className="field">
             <label htmlFor="filter-weapon">Sniper Weapon</label>
@@ -292,22 +413,24 @@ export default function App() {
             </select>
           </div>
 
-          <div className="field">
-            <label htmlFor="filter-player">Player</label>
-            <select
-              id="filter-player"
-              name="player_id"
-              value={filters.player_id}
-              onChange={(e) => updateFilter("player_id", e.target.value)}
-            >
-              <option value="all">All Players</option>
-              {(report?.available_players || []).map((p) => (
-                <option key={p.player_id} value={p.player_id}>
-                  {p.player_name}
-                </option>
-              ))}
-            </select>
-          </div>
+          {mode === "single" && (
+            <div className="field">
+              <label htmlFor="filter-player">Player</label>
+              <select
+                id="filter-player"
+                name="player_id"
+                value={filters.player_id}
+                onChange={(e) => updateFilter("player_id", e.target.value)}
+              >
+                <option value="all">All Players</option>
+                {(report?.available_players || []).map((p) => (
+                  <option key={p.player_id} value={p.player_id}>
+                    {p.player_name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           <div className="field">
             <label htmlFor="filter-timing">Timing Window</label>
@@ -332,29 +455,40 @@ export default function App() {
       )}
       {error && <div className="status-banner">{error}</div>}
 
-      {report && (
+      {mode === "compare" && compareData && (
+        <CompareView
+          compareData={compareData}
+          mapName={filters.map_name}
+          onSelectMap={(m) => updateFilter("map_name", m)}
+        />
+      )}
+
+      {mode === "single" && report && (
         <main className="main-grid">
           <div>
             <TacticalMap
               points={report.utility.points}
-              totalCandidates={summary?.total_plotted_candidates ?? report.utility.points.length}
+              totalCandidates={
+                summary?.total_plotted_candidates ?? report.utility.points.length
+              }
               hotspots={hotspots}
               sniperPositions={op.positions}
               mapName={filters.map_name}
+              mapOverlay={report.map_overlay}
               selectedHotspot={selectedHotspot}
               onSelectHotspot={setSelectedHotspot}
             />
 
             <div className="card">
               <div className="card-head">
-                <h2>Top Utility Anchors & Hotspots</h2>
+                <h2>Top Utility Anchors & Official Callouts</h2>
                 <span className="muted">Priority: Placeable Sentinel Tech first</span>
               </div>
               <table className="data-table">
                 <thead>
                   <tr>
                     <th>#</th>
-                    <th>Zone / Map</th>
+                    <th>Callout / Map</th>
                     <th>Ability</th>
                     <th>Type</th>
                     <th>Freq (Rounds)</th>

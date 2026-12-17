@@ -7,8 +7,8 @@ Pro VALORANT coaches do not want a generic chatbot during pre-match prep — the
 - Where does an opponent reliably place Sentinel utility (`trapwire`, `spycam`, `alarmbot`, `razorvine`), and in how many rounds?
 - Who holds the **Operator / Outlaw / Marshal**, how does economy (`loadoutValue`) correlate with sniper buys, and do engagements peak early (`0–20s`) or late (`40s+`)?
 
-## 2. Development Workflow (PyCharm 2025.2 + Structured AI Engineering)
-Developing inside **JetBrains PyCharm 2025.2** alongside an AI coding workflow let us compress raw esports telemetry exploration, backend parser engineering, frontend SVG visualization, and regression testing into rapid verified iterations:
+## 2. Development Workflow (PyCharm Pro 2025.2 + Structured AI Engineering)
+Developing inside **JetBrains PyCharm Pro 2025.2** alongside an AI coding workflow let us compress raw esports telemetry exploration, backend parser engineering, frontend SVG visualization, and regression testing into rapid verified iterations:
 
 ### Challenge 1: Handling Proprietary 160 GB Uncompressed Corpus Safely
 - **Constraint:** Raw VALORANT feeds expand 50–150× when decompressed and are under a strict non-redistribution license.
@@ -21,9 +21,14 @@ Developing inside **JetBrains PyCharm 2025.2** alongside an AI coding workflow l
   3. **3D Ability Supplement Quality Flags:** Implemented exact handling per `val-ability-supplements/README.md`: preferring `interpolated` 3D `(x, y, z)` + `view` vectors for `ok`/`missing_after`/`missing_before` records, and selecting the closer `frame_before`/`frame_after` sample on `gap_exceeded`.
   4. **3× Speedup via Token Pre-Filtering:** Scanning JSON lines with a lightweight `TARGET_TOKENS` check before `json.loads()` cut single-series stream parsing down to `~4.5s`, combined with gitignored `.cache/` storage for `<50ms` interactive filtering.
 
-### Challenge 3: Coach-First Visualization & One-Command Judging UX
-- Built an interactive React + SVG 2D normalized tactical map (`frontend/src/components/TacticalMap.jsx`) displaying radial density glow, category-colored markers (Sentinel `placeable` priority), 3D aim vectors, sniper crosshairs, and a **1-click `Copy Coach Brief`** Markdown export.
+### Challenge 3: Translating Raw GRID Coordinates into Official VALORANT Map Callouts & Compare Mode
+- **Geometry Alignment:** Raw GRID coordinates `(x, y)` and 3D aim vectors `(vx, vy)` did not map naively onto a generic `0..1` grid box. We added `backend/map_callouts.py` using official VALORANT map transforms (`xMultiplier`, `yMultiplier`, `xScalarToAdd`, `yScalarToAdd`, `displayIcon`, and polygon/radius callout anchors across 13 maps) so coaches see real **`B Tower`**, **`Attacker Bridge`**, and **`B Site`** clusters layered directly onto official blueprints.
+- **Scale Protection for Full 857-Series Judging:** Added parallel `ThreadPoolExecutor` batch loading (`load_series_batch`) + automatic sampling cap (`DEFAULT_UNFILTERED_SERIES_CAP = 30`) so `All Teams` never stalls on an 857-series disk corpus.
+
+### Challenge 4: Coach-First Visualization & One-Command Judging UX
+- Built an interactive React + SVG tactical blueprint map (`frontend/src/components/TacticalMap.jsx`) displaying non-overlapping callout pills, halo-outlined site labels, 3D aim vectors, sniper crosshairs, a click-to-pin `.map-inspector-bar`, and **1-click `Copy Coach Brief`**.
+- Added **`Self-Scout vs Opponent Compare`** (`frontend/src/components/CompareView.jsx`) with Team-A-oriented Pro Head-to-Head chips, Side-by-Side Scorecards, Contested Callout Deltas, and **1-click `Copy Matchup Brief`**.
 - Integrated `frontend/dist` directly into FastAPI (`backend/main.py`) so judges can launch the complete API + UI cleanly with a single `uvicorn` command.
 
 ## 3. Verified Results
-- Automated `pytest` verification (`tests/test_scout.py`) validates ability classification, round boundary integrity on real Cloud9 matches, `/api/scout` filtering across timing windows (`pre-round`, `0-20s`, `20-40s`, `40s+`), and strict `.gitignore` compliance.
+- Automated `pytest` verification (`tests/test_scout.py`, `4/4 passed`) validates ability classification, official minimap coordinate projections (`world_to_minimap`, `resolve_callout`), round boundary integrity on real Cloud9 matches, `/api/scout` & `/api/compare` H2H score orientation, and strict `.gitignore` compliance.

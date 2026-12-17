@@ -8,7 +8,7 @@ from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response
 
-from .analytics import build_scouting_report, get_filter_options
+from .analytics import build_compare_report, build_scouting_report, get_filter_options
 from .ingest import MetadataIndex, load_or_parse_series
 
 FRONTEND_DIST = Path(__file__).resolve().parent.parent / "frontend" / "dist"
@@ -66,6 +66,7 @@ def scout(
     patch: str = Query("all", description="Patch string or 'all'"),
     player_id: str = Query("all", description="Player ID or 'all'"),
     time_window: str = Query("all", description="'pre-round', '0-20s', '20-40s', '40s+', or 'all'"),
+    limit_series: int | None = Query(None, ge=1, le=200, description="Optional cap on series analyzed"),
 ) -> dict[str, object]:
     """Generate coach-friendly utility placement, operator profile & anti-strat report."""
     return build_scouting_report(
@@ -78,6 +79,30 @@ def scout(
         weapon=weapon,
         patch=patch,
         player_id=player_id,
+        time_window=time_window,
+        limit_series=limit_series,
+    )
+
+
+@app.get("/api/compare")
+def compare(
+    team_a_id: str = Query("79", description="Primary team ID (default 79 = Cloud9)"),
+    team_b_id: str = Query("97", description="Opponent team ID (default 97 = NRG)"),
+    map_name: str = Query("all", description="VALORANT map name or 'all'"),
+    side: str = Query("all", description="'defender', 'attacker', or 'all'"),
+    category: str = Query("all", description="Ability category or 'all'"),
+    weapon: str = Query("all", description="'operator', 'outlaw', 'marshal', or 'all'"),
+    time_window: str = Query("all", description="'pre-round', '0-20s', '20-40s', '40s+', or 'all'"),
+) -> dict[str, object]:
+    """Compare Cloud9 Self-Scout vs Opponent tactical tendencies and head-to-head record."""
+    return build_compare_report(
+        index=get_index(),
+        team_a_id=team_a_id,
+        team_b_id=team_b_id,
+        map_name=map_name,
+        side=side,
+        category=category,
+        weapon=weapon,
         time_window=time_window,
     )
 

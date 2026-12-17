@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import json
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -170,23 +171,108 @@ class MetadataIndex:
         map_name: str | None = None,
         series_ids: list[str] | None = None,
     ) -> list[str]:
-        """Return locally available series IDs matching metadata filters."""
+        """Return locally available series IDs matching metadata filters, newest first."""
         allowed = set(series_ids) if series_ids else set(self.local_series_ids)
         allowed &= self.local_series_ids
         if not team_id and not map_name:
-            return sorted(allowed)
+            matched = list(allowed)
+        else:
+            matched_set: set[str] = set()
+            for g in self.games:
+                sid = g["series_id"]
+                if sid not in allowed:
+                    continue
+                if team_id and team_id not in (g["team1_id"], g["team2_id"]):
+                    continue
+                if map_name and g["map"].lower() != map_name.lower():
+                    continue
+                matched_set.add(sid)
+            matched = list(matched_set)
 
-        matched: set[str] = set()
+        matched.sort(
+            key=lambda s: self.series_meta.get(s, {}).get("scheduled_start", ""),
+            reverse=True,
+        )
+        return matched
+
+    def select_series_with_guard(
+        self,
+        team_id: str | None = None,
+        map_name: str | None = None,
+        max_series: int | None = None,
+    ) -> tuple[list[str], int, bool]:
+        """Select matching series IDs, capping huge unfiltered scans on full 857-series corpora."""
+        matched = self.get_local_series_for_filters(team_id=team_id, map_name=map_name)
+        total = len(matched)
+        if not max_series or total <= max_series:
+            return matched, total, False
+
+        cache_dir = get_cache_dir()
+        cached = [s for s in matched if (cache_dir / f"{s}.json").exists()]
+        uncached = [s for s in matched if not (cache_dir / f"{s}.json").exists()]
+        selected = (cached + uncached)[:max_series]
+        return selected, total, True
+
+    def get_head_to_head(
+        self,
+        team_a_id: str,
+        team_b_id: str,
+        map_name: str | None = None,
+    ) -> dict[str, Any]:
+        """Compute instant head-to-head series/map record from meta/games.csv."""
+        matches: list[dict[str, Any]] = []
+        a_wins = 0
+        b_wins = 0
+        shared_maps: set[str] = set()
+
         for g in self.games:
-            sid = g["series_id"]
-            if sid not in allowed:
-                continue
-            if team_id and team_id not in (g["team1_id"], g["team2_id"]):
-                continue
-            if map_name and g["map"].lower() != map_name.lower():
-                continue
-            matched.add(sid)
-        return sorted(matched)
+            tids = {g.get("team1_id"), g.get("team2_id")}
+            if team_a_id in tids and team_b_id in tids:
+                gmap = (g.get("map") or "").lower()
+                if gmap:
+                    shared_maps.add(gmap)
+                if map_name and map_name != "all" and gmap != map_name.lower():
+                    continue
+                winner = g.get("winner_team_id")
+                t1_id = g.get("team1_id")
+                t1_score = g.get("team1_score", "")
+                t2_score = g.get("team2_score", "")
+                a_score, b_score = (
+                    (t1_score, t2_score) if t1_id == team_a_id else (t2_score, t1_score)
+                )
+                if winner == team_a_id:
+                    a_wins += 1
+                    win_side = "a"
+                elif winner == team_b_id:
+                    b_wins += 1
+                    win_side = "b"
+                else:
+                    win_side = ""
+                matches.append(
+                    {
+                        "series_id": g["series_id"],
+                        "map": gmap,
+                        "date": (g.get("started_at") or "")[:10],
+                        "winner_team_id": winner,
+                        "winner": win_side,
+                        "team_a_score": a_score,
+                        "team_b_score": b_score,
+                        "team1_name": g.get("team1_name", ""),
+                        "team1_score": t1_score,
+                        "team2_name": g.get("team2_name", ""),
+                        "team2_score": t2_score,
+                        "in_local_cache": g["series_id"] in self.local_series_ids,
+                    }
+                )
+
+        matches.sort(key=lambda m: m["date"], reverse=True)
+        return {
+            "maps_played": len(matches),
+            "team_a_wins": a_wins,
+            "team_b_wins": b_wins,
+            "shared_maps": sorted(shared_maps),
+            "recent_matches": matches[:8],
+        }
 
 
 def _find_active_game(games_list: list[dict[str, Any]]) -> dict[str, Any] | None:
@@ -527,3 +613,17 @@ def load_or_parse_series(series_id: str, index: MetadataIndex) -> dict[str, Any]
     parsed = parse_series(series_id, index)
     cache_file.write_text(json.dumps(parsed), encoding="utf-8")
     return parsed
+
+
+def load_series_batch(
+    series_ids: list[str], index: MetadataIndex, max_workers: int = 4
+) -> list[dict[str, Any]]:
+    """Load cached series immediately and parse multiple uncached .zst feeds concurrently."""
+    if not series_ids:
+        return []
+    cache_dir = get_cache_dir()
+    uncached = [s for s in series_ids if not (cache_dir / f"{s}.json").exists()]
+    if len(uncached) > 1:
+        with ThreadPoolExecutor(max_workers=min(max_workers, len(uncached))) as pool:
+            list(pool.map(lambda sid: load_or_parse_series(sid, index), uncached))
+    return [load_or_parse_series(sid, index) for sid in series_ids]
