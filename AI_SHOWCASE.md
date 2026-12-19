@@ -25,10 +25,11 @@ Developing inside **JetBrains PyCharm Pro 2025.2.5** alongside **JetBrains Junie
 - **Geometry Alignment:** Raw GRID coordinates `(x, y)` and 3D aim vectors `(vx, vy)` did not map naively onto a generic `0..1` grid box. We added `backend/map_callouts.py` using official VALORANT map transforms (`xMultiplier`, `yMultiplier`, `xScalarToAdd`, `yScalarToAdd`, `displayIcon`, and polygon/radius callout anchors across 13 maps) so coaches see real **`B Tower`**, **`Attacker Bridge`**, and **`B Site`** clusters layered directly onto official blueprints.
 - **Scale Protection for Full 857-Series Judging:** Added parallel `ThreadPoolExecutor` batch loading (`load_series_batch`) + automatic sampling cap (`DEFAULT_UNFILTERED_SERIES_CAP = 30`) so `All Teams` never stalls on an 857-series disk corpus.
 
-### Challenge 4: Coach-First Visualization & One-Command Judging UX
-- Built an interactive React + SVG tactical blueprint map (`frontend/src/components/TacticalMap.jsx`) displaying non-overlapping callout pills, halo-outlined site labels, 3D aim vectors, sniper crosshairs, a click-to-pin `.map-inspector-bar`, and **1-click `Copy Coach Brief`**.
-- Added **`Self-Scout vs Opponent Compare`** (`frontend/src/components/CompareView.jsx`) with Team-A-oriented Pro Head-to-Head chips, Side-by-Side Scorecards, Contested Callout Deltas, and **1-click `Copy Matchup Brief`**.
-- Integrated `frontend/dist` directly into FastAPI (`backend/main.py`) so judges can launch the complete API + UI cleanly with a single `uvicorn` command.
+### Challenge 4: "Command Center" Tactical UX & AI/ML Intelligence UI
+- **3-Column Command Center Layout:** Transformed the dashboard into a full-viewport 3-column Command Center (`Map Stage + HUD Stack`, `Mission Parameters`, and `AI Tactical Intelligence`) so the entire interactive map blueprint stays visible alongside controls and insights with zero overlap.
+- **AI/ML Visualization:** Integrated dynamic insight category tags, win-rate impact delta progress bars, Operator tendency/timing profiles, and structured AI Insight Cards separating `Evidence` from `Recommended Counter` / `Anti-Strat Gameplan`.
+- **Interactive Map Upgrades:** Added a technical coordinate grid, animated scanning overlays, non-overlapping HUD controls/legend stack, and SVG glow filters to tactical markers, providing a crisp "mission control" feel.
+- **One-Command Judging UX:** Integrated `frontend/dist` directly into FastAPI (`backend/main.py`) so judges can launch the complete API + UI cleanly with a single `uvicorn` command.
 
 ### Challenge 5: Autonomous Agent Guidelines & Geometry Regression Tests via Junie Ultimate
 - Prompted **Junie Ultimate** inside PyCharm Pro (`c9-val-scout`) to inspect the entire backend/frontend/test suite while enforcing non-redistribution rules on the proprietary GRID corpus.

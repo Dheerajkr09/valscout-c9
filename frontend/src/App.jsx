@@ -9,6 +9,21 @@ function cleanTeamName(name) {
   return (name || "").replace(/\s*\(\d+\)$/, "");
 }
 
+function getAvailableMaps(targetMode, teamId, opponentId, opts) {
+  const teamList = opts?.teams || [];
+  const allMaps = opts?.maps || [];
+  if (targetMode === "single") {
+    if (teamId === "all") return [...allMaps].sort();
+    const t = teamList.find((x) => x.team_id === teamId);
+    return t?.maps?.length ? [...t.maps].sort() : [...allMaps].sort();
+  }
+  const aId = teamId === "all" ? "79" : teamId;
+  const tA = teamList.find((x) => x.team_id === aId);
+  const tB = teamList.find((x) => x.team_id === opponentId);
+  const union = Array.from(new Set([...(tA?.maps || []), ...(tB?.maps || [])]));
+  return (union.length ? union : allMaps).slice().sort();
+}
+
 export default function App() {
   const [mode, setMode] = useState("single"); // "single" | "compare"
   const [filterOpts, setFilterOpts] = useState(null);
@@ -31,6 +46,14 @@ export default function App() {
   const [selectedHotspot, setSelectedHotspot] = useState(null);
   const [copiedBrief, setCopiedBrief] = useState(false);
   const [showAllOpPlayers, setShowAllOpPlayers] = useState(false);
+  const [showAllAnchors, setShowAllAnchors] = useState(false);
+
+  useEffect(() => {
+    const scrollables = document.querySelectorAll(".scrollable-content");
+    scrollables.forEach((el) => {
+      el.scrollTop = 0;
+    });
+  }, [filters.map_name, mode]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -115,20 +138,48 @@ export default function App() {
       const next = { ...prev, [key]: value };
       if (key === "team_id") {
         next.player_id = "all";
-        if (value !== "all" && filterOpts?.teams) {
-          const teamObj = filterOpts.teams.find((t) => t.team_id === value);
-          if (
-            teamObj &&
-            teamObj.maps?.length &&
-            prev.map_name !== "all" &&
-            !teamObj.maps.includes(prev.map_name)
-          ) {
-            next.map_name = teamObj.maps[0];
-          }
+      }
+      if (key === "team_id" || key === "opponent_id") {
+        const nextMaps = getAvailableMaps(
+          mode,
+          next.team_id,
+          next.opponent_id,
+          filterOpts
+        );
+        if (
+          next.map_name !== "all" &&
+          nextMaps.length &&
+          !nextMaps.includes(next.map_name)
+        ) {
+          next.map_name = nextMaps[0];
         }
       }
       return next;
     });
+  };
+
+  const switchMode = (targetMode) => {
+    setFilters((prev) => {
+      const nextTeamId =
+        targetMode === "compare" && prev.team_id === "all" ? "79" : prev.team_id;
+      const nextMaps = getAvailableMaps(
+        targetMode,
+        nextTeamId,
+        prev.opponent_id,
+        filterOpts
+      );
+      const nextMap =
+        prev.map_name !== "all" &&
+        nextMaps.length &&
+        !nextMaps.includes(prev.map_name)
+          ? nextMaps[0]
+          : prev.map_name;
+      if (nextTeamId === prev.team_id && nextMap === prev.map_name) {
+        return prev;
+      }
+      return { ...prev, team_id: nextTeamId, map_name: nextMap };
+    });
+    setMode(targetMode);
   };
 
   const teams = filterOpts?.teams || [];
@@ -149,10 +200,12 @@ export default function App() {
           )
           .slice(0, 6)
       : teams.slice(0, 6);
-  const availableMaps =
-    mode === "single" && selectedTeamObj?.maps?.length && filters.team_id !== "all"
-      ? selectedTeamObj.maps
-      : filterOpts?.maps || [];
+  const availableMaps = getAvailableMaps(
+    mode,
+    filters.team_id,
+    filters.opponent_id,
+    filterOpts
+  );
 
   const summary =
     mode === "single" ? report?.summary : compareData?.team_a?.summary;
@@ -160,7 +213,7 @@ export default function App() {
     mode === "single"
       ? report?.operator_profile
       : compareData?.team_a?.operator_profile;
-  const hotspots = report?.utility?.hotspots || [];
+  const hotspots = [...(report?.utility?.hotspots || [])].sort((a, b) => b.pct_of_rounds - a.pct_of_rounds);
   const breakdown = report?.utility?.ability_breakdown || [];
   const visibleOpPlayers =
     showAllOpPlayers || !op?.players
@@ -194,6 +247,26 @@ export default function App() {
       setTimeout(() => setCopiedBrief(false), 2000);
     });
   };
+  
+  const exportCompareBrief = () => {
+    if (!compareData) return;
+    const { team_a, team_b, head_to_head, matchup_edges, callout_deltas } = compareData;
+    const matchLabel = head_to_head.maps_played === 1 ? "Match" : "Matches";
+    const lines = [
+      `# ${team_a.summary.team_name} vs ${team_b.summary.team_name} — ${filters.map_name.toUpperCase()} Matchup Brief`,
+      `Head-to-Head: ${head_to_head.maps_played} ${matchLabel} (${team_a.summary.team_name} ${head_to_head.team_a_wins} - ${head_to_head.team_b_wins} ${team_b.summary.team_name})`,
+      "",
+      "## Tactical Matchup Edges",
+      ...matchup_edges.map(e => `- **${e.title}**\n  - Evidence: ${e.evidence}\n  - ${e.anti_strat}`),
+      "",
+      "## Top Contested Callouts",
+      ...callout_deltas.slice(0, 5).map(r => `- ${r.callout}: ${team_a.summary.team_name} ${r.team_a_pct}% vs ${team_b.summary.team_name} ${r.team_b_pct}%`)
+    ];
+    navigator.clipboard?.writeText(lines.join("\n")).then(() => {
+      setCopiedBrief(true);
+      setTimeout(() => setCopiedBrief(false), 2000);
+    });
+  };
 
   return (
     <div className="app-shell">
@@ -201,271 +274,63 @@ export default function App() {
         <div className="brand-wrap">
           <div className="brand-badge">C9</div>
           <div>
-            <h1 className="brand-title">
-              ValScout C9 — VALORANT Tactical Scouting & Operator Profiler
-            </h1>
-            <p className="brand-sub">
-              Official map blueprints, pro site callouts, Sentinel anchors & self-scout vs opponent comparisons
-            </p>
+            <h1 className="brand-title">ValScout C9</h1>
+            <p className="brand-sub">AI-ML Geo-Intelligence Command Center</p>
           </div>
         </div>
 
         <div className="kpi-strip">
-          <div className="kpi-pill">
-            <span>Series</span>
-            <strong>{summary?.series_analyzed ?? "-"}</strong>
-          </div>
-          <div className="kpi-pill">
-            <span>Rounds</span>
-            <strong>{summary?.rounds_analyzed ?? "-"}</strong>
-          </div>
-          <div className="kpi-pill">
-            <span>Placeables</span>
-            <strong style={{ color: "#fbbf24" }}>
-              {summary?.placeable_casts ?? "-"}
+          <div className="kpi-item">
+            <span>{mode === "compare" ? "Head-to-Head" : "Series"}</span>
+            <strong className="mono">
+              {mode === "compare" 
+                ? `${compareData?.head_to_head.team_a_wins}-${compareData?.head_to_head.team_b_wins}`
+                : (summary?.series_analyzed ?? "-")
+              }
             </strong>
           </div>
-          <div className="kpi-pill">
+          <div className="kpi-item">
+            <span>Rounds</span>
+            <strong className="mono">
+              {mode === "compare"
+                ? `${compareData?.team_a.summary.rounds_analyzed} vs ${compareData?.team_b.summary.rounds_analyzed}`
+                : (summary?.rounds_analyzed ?? "-")
+              }
+            </strong>
+          </div>
+          <div className="kpi-item">
+            <span>
+              {mode === "compare" 
+                ? "Utility Delta" 
+                : (filters.category === "all" || filters.category === "placeable" 
+                    ? "Sentinel Utility" 
+                    : `${filters.category.charAt(0).toUpperCase() + filters.category.slice(1)} Utility`)
+              }
+            </span>
+            <strong className="mono" style={{ color: "var(--accent-amber)" }}>
+              {mode === "compare"
+                ? `${(compareData?.team_a.summary.placeable_casts - compareData?.team_b.summary.placeable_casts) > 0 ? "+" : ""}${compareData?.team_a.summary.placeable_casts - compareData?.team_b.summary.placeable_casts}`
+                : (filters.category === "all" || filters.category === "placeable" 
+                    ? (summary?.placeable_casts ?? "-") 
+                    : (summary?.total_utility_casts ?? "-"))
+              }
+            </strong>
+          </div>
+          <div className="kpi-item">
             <span>Sniper Rate</span>
-            <strong style={{ color: "#f87171" }}>
-              {op ? `${op.sniper_rate_pct}%` : "-"}
+            <strong className="mono" style={{ color: "var(--sniper)" }}>
+              {mode === "compare"
+                ? `${compareData?.team_a.operator_profile.sniper_rate_pct}% / ${compareData?.team_b.operator_profile.sniper_rate_pct}%`
+                : (op ? `${op.sniper_rate_pct}%` : "-")
+              }
             </strong>
           </div>
         </div>
       </header>
 
-      <section className="filter-panel">
-        <div className="mode-bar">
-          <div className="mode-tabs" role="tablist" aria-label="Scouting View Mode">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === "single"}
-              className={`mode-tab ${mode === "single" ? "active" : ""}`}
-              onClick={() => setMode("single")}
-            >
-              Single Team Scout
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === "compare"}
-              className={`mode-tab ${mode === "compare" ? "active" : ""}`}
-              onClick={() => {
-                if (filters.team_id === "all") updateFilter("team_id", "79");
-                setMode("compare");
-              }}
-            >
-              Self-Scout vs Opponent Compare
-            </button>
-          </div>
-
-          {summary?.sampled && (
-            <span className="scale-pill mono">
-              Fast Sample: latest {summary.series_analyzed} / {summary.series_total_matching} matching series (pick 1 team for 100%)
-            </span>
-          )}
-        </div>
-
-        <div className="preset-row">
-          <span className="preset-label">
-            {mode === "compare" ? "Quick Opponents:" : "Quick Teams:"}
-          </span>
-          {quickTeams.map((t) => {
-            const isSelected =
-              mode === "compare"
-                ? filters.opponent_id === t.team_id
-                : filters.team_id === t.team_id;
-            return (
-              <button
-                key={t.team_id}
-                type="button"
-                className={`preset-btn ${isSelected ? "active" : ""}`}
-                onClick={() =>
-                  updateFilter(mode === "compare" ? "opponent_id" : "team_id", t.team_id)
-                }
-              >
-                {mode === "single" && t.is_cloud9
-                  ? `★ ${cleanTeamName(t.name)} (Self-Scout)`
-                  : cleanTeamName(t.name)}
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="filter-grid">
-          <div className="field">
-            <label htmlFor="filter-team">
-              {mode === "compare" ? "Team A (Primary)" : "Team"}
-            </label>
-            <select
-              id="filter-team"
-              name="team_id"
-              value={mode === "compare" && filters.team_id === "all" ? "79" : filters.team_id}
-              onChange={(e) => updateFilter("team_id", e.target.value)}
-            >
-              {mode === "single" && <option value="all">All Teams</option>}
-              {teams.map((t) => (
-                <option key={t.team_id} value={t.team_id}>
-                  {cleanTeamName(t.name)}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {mode === "compare" && (
-            <div className="field">
-              <label htmlFor="filter-opponent">Team B (Opponent)</label>
-              <select
-                id="filter-opponent"
-                name="opponent_id"
-                value={filters.opponent_id}
-                onChange={(e) => updateFilter("opponent_id", e.target.value)}
-              >
-                {teams.map((t) => (
-                  <option key={t.team_id} value={t.team_id}>
-                    {cleanTeamName(t.name)}
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
-
-          <div className="field">
-            <label htmlFor="filter-map">Map</label>
-            <select
-              id="filter-map"
-              name="map_name"
-              value={filters.map_name}
-              onChange={(e) => updateFilter("map_name", e.target.value)}
-            >
-              <option value="all">All Maps</option>
-              {availableMaps.map((m) => (
-                <option key={m} value={m}>
-                  {m.toUpperCase()}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="field">
-            <label htmlFor="filter-side">Side</label>
-            <select
-              id="filter-side"
-              name="side"
-              value={filters.side}
-              onChange={(e) => updateFilter("side", e.target.value)}
-            >
-              <option value="all">Both Sides</option>
-              <option value="defender">Defender</option>
-              <option value="attacker">Attacker</option>
-            </select>
-          </div>
-
-          <div className="field">
-            <label htmlFor="filter-category">Utility Priority</label>
-            <select
-              id="filter-category"
-              name="category"
-              value={filters.category}
-              onChange={(e) => updateFilter("category", e.target.value)}
-            >
-              <option value="all">All Categories</option>
-              <option value="placeable">Placeable (Sentinel)</option>
-              <option value="recon">Recon / Info</option>
-              <option value="smoke">Smokes / Control</option>
-              <option value="stall">Stall / Molly</option>
-              <option value="flash">Flashes</option>
-            </select>
-          </div>
-
-          {mode === "single" && (
-            <div className="field">
-              <label htmlFor="filter-agent">Agent</label>
-              <select
-                id="filter-agent"
-                name="agent"
-                value={filters.agent}
-                onChange={(e) => updateFilter("agent", e.target.value)}
-              >
-                <option value="all">All Agents</option>
-                {(filterOpts?.agents || []).map((a) => (
-                  <option key={a} value={a}>
-                    {a.toUpperCase()}
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
-
-          <div className="field">
-            <label htmlFor="filter-weapon">Sniper Weapon</label>
-            <select
-              id="filter-weapon"
-              name="weapon"
-              value={filters.weapon}
-              onChange={(e) => updateFilter("weapon", e.target.value)}
-            >
-              <option value="all">All Snipers</option>
-              <option value="operator">Operator</option>
-              <option value="outlaw">Outlaw</option>
-              <option value="marshal">Marshal</option>
-            </select>
-          </div>
-
-          {mode === "single" && (
-            <div className="field">
-              <label htmlFor="filter-player">Player</label>
-              <select
-                id="filter-player"
-                name="player_id"
-                value={filters.player_id}
-                onChange={(e) => updateFilter("player_id", e.target.value)}
-              >
-                <option value="all">All Players</option>
-                {(report?.available_players || []).map((p) => (
-                  <option key={p.player_id} value={p.player_id}>
-                    {p.player_name}
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
-
-          <div className="field">
-            <label htmlFor="filter-timing">Timing Window</label>
-            <select
-              id="filter-timing"
-              name="time_window"
-              value={filters.time_window}
-              onChange={(e) => updateFilter("time_window", e.target.value)}
-            >
-              <option value="all">All Timings</option>
-              <option value="pre-round">Pre-Round (Buy)</option>
-              <option value="0-20s">0-20s (Early)</option>
-              <option value="20-40s">20-40s (Mid)</option>
-              <option value="40s+">40s+ (Late)</option>
-            </select>
-          </div>
-        </div>
-      </section>
-
-      {loading && (
-        <div className="status-banner">Loading GRID tactical scouting report...</div>
-      )}
-      {error && <div className="status-banner">{error}</div>}
-
-      {mode === "compare" && compareData && (
-        <CompareView
-          compareData={compareData}
-          mapName={filters.map_name}
-          onSelectMap={(m) => updateFilter("map_name", m)}
-        />
-      )}
-
-      {mode === "single" && report && (
-        <main className="main-grid">
-          <div>
+      <div className="command-center">
+        <div className="hero-map-container">
+          {mode === "single" && report ? (
             <TacticalMap
               points={report.utility.points}
               totalCandidates={
@@ -477,256 +342,352 @@ export default function App() {
               mapOverlay={report.map_overlay}
               selectedHotspot={selectedHotspot}
               onSelectHotspot={setSelectedHotspot}
+              onSelectMap={(m) => updateFilter("map_name", m)}
+              availableMaps={availableMaps}
+              isHero={true}
             />
+          ) : mode === "compare" && compareData ? (
+            <CompareView
+              compareData={compareData}
+              mapName={filters.map_name}
+              onSelectMap={(m) => updateFilter("map_name", m)}
+              isHero={true}
+            />
+          ) : (
+            <div className="status-banner" style={{ position: "absolute", top: "50%", left: "50%", transform: "translate(-50%, -50%)" }}>
+              {loading ? "Initializing Tactical Intelligence..." : "Select a team to begin scouting"}
+            </div>
+          )}
+          <div className="scanning-overlay" />
+        </div>
 
-            <div className="card">
-              <div className="card-head">
-                <h2>Top Utility Anchors & Official Callouts</h2>
-                <span className="muted">Priority: Placeable Sentinel Tech first</span>
+        {/* Left Sidebar: Filters & Anchors */}
+        <aside className="sidebar-overlay sidebar-left">
+          <div className="floating-card glass-panel">
+            <div className="card-head">
+              <h2>Mission Parameters</h2>
+              <div className="mode-tabs" style={{ background: "rgba(0,0,0,0.2)" }}>
+                <button
+                  type="button"
+                  className={`mode-tab ${mode === "single" ? "active" : ""}`}
+                  onClick={() => switchMode("single")}
+                >
+                  Scout
+                </button>
+                <button
+                  type="button"
+                  className={`mode-tab ${mode === "compare" ? "active" : ""}`}
+                  onClick={() => switchMode("compare")}
+                >
+                  Compare
+                </button>
               </div>
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th>#</th>
-                    <th>Callout / Map</th>
-                    <th>Ability</th>
-                    <th>Type</th>
-                    <th>Freq (Rounds)</th>
-                    <th>Peak Time</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {hotspots.slice(0, 10).map((h, i) => {
-                    const sel =
-                      selectedHotspot &&
-                      selectedHotspot.zone_label === h.zone_label &&
-                      selectedHotspot.map === h.map &&
-                      selectedHotspot.dominant_ability === h.dominant_ability;
-                    return (
-                      <tr
-                        key={`${h.map}-${h.zone_label}-${h.dominant_ability}-${i}`}
-                        className={`clickable ${sel ? "selected" : ""}`}
+            </div>
+            <div className="scrollable-content filter-panel-compact">
+              <div className="filter-grid-compact">
+                <div className="field">
+                  <label htmlFor="team-a-select">{mode === "compare" ? "Team A" : "Primary Team"}</label>
+                  <select
+                    id="team-a-select"
+                    name="team_id"
+                    value={mode === "compare" && filters.team_id === "all" ? "79" : filters.team_id}
+                    onChange={(e) => updateFilter("team_id", e.target.value)}
+                  >
+                    {mode === "single" && <option value="all">All Teams</option>}
+                    {teams.map((t) => (
+                      <option key={t.team_id} value={t.team_id}>
+                        {cleanTeamName(t.name)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                {mode === "compare" && (
+                  <div className="field">
+                    <label htmlFor="team-b-select">Team B</label>
+                    <select
+                      id="team-b-select"
+                      name="opponent_id"
+                      value={filters.opponent_id}
+                      onChange={(e) => updateFilter("opponent_id", e.target.value)}
+                    >
+                      {teams.map((t) => (
+                        <option key={t.team_id} value={t.team_id}>
+                          {cleanTeamName(t.name)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+                <div className="field">
+                  <label htmlFor="map-select">Tactical Map</label>
+                  <select
+                    id="map-select"
+                    name="map_name"
+                    value={filters.map_name}
+                    onChange={(e) => updateFilter("map_name", e.target.value)}
+                  >
+                    <option value="all">All Maps</option>
+                    {availableMaps.map((m) => (
+                      <option key={m} value={m}>{m.toUpperCase()}</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="field">
+                  <label htmlFor="side-select">Side</label>
+                  <select 
+                    id="side-select"
+                    name="side"
+                    value={filters.side} 
+                    onChange={(e) => updateFilter("side", e.target.value)}
+                  >
+                    <option value="all">Both</option>
+                    <option value="defender">Defender</option>
+                    <option value="attacker">Attacker</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="field">
+                <label htmlFor="category-select">Utility Priority</label>
+                <select 
+                  id="category-select"
+                  name="category"
+                  value={filters.category} 
+                  onChange={(e) => updateFilter("category", e.target.value)}
+                >
+                  <option value="all">All Categories</option>
+                  <option value="placeable">Placeable (Sentinel)</option>
+                  <option value="recon">Recon / Info</option>
+                  <option value="smoke">Smokes</option>
+                  <option value="stall">Stall</option>
+                  <option value="flash">Flashes</option>
+                </select>
+              </div>
+
+              {mode === "single" && hotspots.length > 0 && (
+                <div style={{ marginTop: 12 }}>
+                  <div className="ai-metric-label" style={{ marginBottom: 8 }}>
+                    <span>TOP UTILITY ANCHORS</span>
+                    <button 
+                      className="mono" 
+                      style={{ background: "none", border: "none", color: "var(--c9-blue)", cursor: "pointer", fontSize: 10, padding: 0 }}
+                      onClick={() => setShowAllAnchors(!showAllAnchors)}
+                    >
+                      {showAllAnchors ? "Show less" : `${hotspots.length} detected`}
+                    </button>
+                  </div>
+                  <div className="scrollable-content" style={{ display: "flex", flexDirection: "column", gap: 4, maxHeight: showAllAnchors ? "300px" : "auto", overflowY: showAllAnchors ? "auto" : "visible" }}>
+                    {(showAllAnchors ? hotspots : hotspots.slice(0, 5)).map((h, i) => (
+                      <div 
+                        key={i} 
+                        className={`clickable insight-card-modern ${selectedHotspot === h ? "active" : ""}`}
+                        style={{ padding: "8px 12px", cursor: "pointer", borderLeft: `3px solid ${CATEGORY_COLORS[h.category] || "#94a3b8"}` }}
                         onClick={() => setSelectedHotspot(h)}
                       >
-                        <td className="mono">{i + 1}</td>
-                        <td>
-                          <strong>{h.zone_label}</strong>
-                          <div className="muted">{h.map.toUpperCase()}</div>
-                        </td>
-                        <td>
-                          <strong>{h.dominant_ability}</strong>
-                          <div className="muted">{h.dominant_agent}</div>
-                        </td>
-                        <td>
-                          <span className={`cat-tag cat-${h.category}`}>
-                            {h.category}
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                          <strong style={{ fontSize: 12 }}>{h.zone_label}</strong>
+                          <span className="mono" style={{ fontSize: 11, color: "var(--c9-blue)" }}>{h.pct_of_rounds}%</span>
+                        </div>
+                        <div className="muted" style={{ fontSize: 10 }}>{h.dominant_ability} • {h.dominant_agent}</div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {mode === "compare" && compareData?.callout_deltas && (
+                <div style={{ marginTop: 12 }}>
+                  <div className="ai-metric-label" style={{ marginBottom: 8 }}>
+                    <span>CONTESTED CALLOUTS</span>
+                    <span className="mono">{compareData.callout_deltas.length} zones</span>
+                  </div>
+                  <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                    {compareData.callout_deltas.slice(0, 6).map((row, idx) => (
+                      <div key={idx} className="insight-card-modern" style={{ padding: "8px 12px" }}>
+                        <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 4 }}>
+                          <strong style={{ fontSize: 11 }}>{row.callout}</strong>
+                          <span className="mono" style={{ fontSize: 10, color: row.diff_pct > 0 ? "var(--c9-blue)" : "var(--opp-orange)" }}>
+                            {row.diff_pct > 0 ? `+${row.diff_pct}%` : `${row.diff_pct}%`}
                           </span>
-                        </td>
-                        <td className="mono">
-                          {h.rounds_used}/{h.total_rounds} ({h.pct_of_rounds}%)
-                        </td>
-                        <td className="mono">{h.peak_timing}</td>
-                      </tr>
-                    );
-                  })}
-                  {!hotspots.length && (
-                    <tr>
-                      <td colSpan={6} className="muted">
-                        No utility casts match the current filters.
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
-
-          <div>
-            <div className="card">
-              <div className="card-head">
-                <h2>Coach Actionable Scouting Briefs</h2>
-                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                  <span className="muted">{cleanTeamName(summary?.team_name)}</span>
-                  <button
-                    type="button"
-                    className={`preset-btn ${copiedBrief ? "active" : ""}`}
-                    onClick={exportCoachBrief}
-                  >
-                    {copiedBrief ? "Copied Markdown Brief" : "Copy Coach Brief"}
-                  </button>
-                </div>
-              </div>
-              <div className="insight-list">
-                {(report.insights || []).map((ins, i) => (
-                  <div key={i} className={`insight-card ${ins.type}`}>
-                    <div className="insight-title">{ins.title}</div>
-                    <div className="insight-evidence">{ins.evidence}</div>
-                    <div className="insight-counter">{ins.anti_strat}</div>
+                        </div>
+                        <div style={{ display: "flex", gap: 8, fontSize: 9 }} className="muted">
+                          <span style={{ color: "var(--c9-blue)" }}>{row.team_a_pct}%</span>
+                          <span>vs</span>
+                          <span style={{ color: "var(--opp-orange)" }}>{row.team_b_pct}%</span>
+                        </div>
+                      </div>
+                    ))}
                   </div>
-                ))}
-              </div>
-            </div>
-
-            <div className="card">
-              <div className="card-head">
-                <h2>Operator & Sniper Tendency Profiler</h2>
-                <span className="muted">
-                  {op.sniper_rounds}/{op.total_rounds} rounds
-                </span>
-              </div>
-
-              <div className="possession-banner">{op.possession_pattern}</div>
-
-              <div className="stat-grid">
-                <div className="stat-box">
-                  <span>Win Rate WITH Sniper</span>
-                  <strong
-                    style={{
-                      color:
-                        op.sniper_rounds === 0
-                          ? "#94a3b8"
-                          : sniperWrHigher
-                          ? "#22c55e"
-                          : "#f59e0b",
-                    }}
-                  >
-                    {op.sniper_rounds > 0
-                      ? `${op.win_rate_with_sniper_pct}%`
-                      : "—"}
-                  </strong>
-                </div>
-                <div className="stat-box">
-                  <span>Win Rate WITHOUT Sniper</span>
-                  <strong>{op.win_rate_without_sniper_pct}%</strong>
-                </div>
-                <div className="stat-box">
-                  <span>Avg Loadout (Sniper Rounds)</span>
-                  <strong className="mono">
-                    {op.sniper_rounds > 0
-                      ? `${op.avg_loadout_sniper_rounds} cr`
-                      : "—"}
-                  </strong>
-                </div>
-                <div className="stat-box">
-                  <span>Avg Loadout (Non-Sniper)</span>
-                  <strong className="mono">
-                    {op.avg_loadout_non_sniper_rounds} cr
-                  </strong>
-                </div>
-              </div>
-
-              <div className="muted" style={{ marginBottom: 6 }}>
-                Engagement Timing Post-Freezetime
-                {filters.time_window !== "all" ? " (All-Round Distribution)" : ""}
-              </div>
-              <div className="bars-wrap">
-                {op.timing_buckets.map((tb) => (
-                  <div key={tb.bucket} className="bar-row">
-                    <span className="mono">{tb.bucket}</span>
-                    <div className="bar-track">
-                      <div
-                        className="bar-fill danger"
-                        style={{ width: tb.pct > 0 ? `${Math.max(4, tb.pct)}%` : "0%" }}
-                      />
-                    </div>
-                    <span className="mono bar-val">
-                      {tb.events} ({tb.pct}%)
-                    </span>
-                  </div>
-                ))}
-              </div>
-
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th>Player</th>
-                    <th>Agents</th>
-                    <th>Rounds</th>
-                    <th>Share</th>
-                    <th>Kills / FK</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {visibleOpPlayers.map((p) => (
-                    <tr key={p.player_id}>
-                      <td>
-                        <strong>{p.player_name}</strong>
-                      </td>
-                      <td className="muted">{p.agents.join(", ")}</td>
-                      <td className="mono">{p.rounds_held}</td>
-                      <td className="mono">{p.share_pct}%</td>
-                      <td className="mono">
-                        {p.kills} / {p.first_kills}
-                      </td>
-                    </tr>
-                  ))}
-                  {!op.players.length && (
-                    <tr>
-                      <td colSpan={5} className="muted">
-                        No sniper rounds recorded for current filters.
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-              {op.players.length > 8 && (
-                <div style={{ marginTop: 8 }}>
-                  <button
-                    type="button"
-                    className="preset-btn"
-                    onClick={() => setShowAllOpPlayers((v) => !v)}
-                  >
-                    {showAllOpPlayers
-                      ? "Show top 8 players"
-                      : `Show all (${op.players.length}) players`}
-                  </button>
                 </div>
               )}
             </div>
+          </div>
+        </aside>
 
-            <div className="card">
-              <div className="card-head">
-                <h2>Ability Usage Breakdown</h2>
-                <span className="muted">Top 8 by round %</span>
-              </div>
-              <div className="bars-wrap">
-                {breakdown.slice(0, 8).map((ab) => (
-                  <div key={`${ab.ability}-${ab.category}`} className="bar-row">
-                    <span className="bar-label" title={`${ab.ability} (${ab.category})`}>
-                      <i
-                        className="dot"
-                        style={{
-                          background: CATEGORY_COLORS[ab.category] || CATEGORY_COLORS.other,
-                          flexShrink: 0,
-                        }}
-                      />
-                      {ab.ability}
-                    </span>
-                    <div className="bar-track">
-                      <div
-                        className={`bar-fill ${ab.category}`}
-                        style={{
-                          width:
-                            ab.pct_of_rounds > 0
-                              ? `${Math.min(100, Math.max(4, ab.pct_of_rounds))}%`
-                              : "0%",
-                        }}
-                      />
+        {/* Right Sidebar: AI Insights & Profiler */}
+        <aside className="sidebar-overlay sidebar-right">
+          <div className="floating-card glass-panel">
+            <div className="card-head">
+              <h2>AI Tactical Intelligence</h2>
+              <button
+                className="preset-btn"
+                style={{ fontSize: 10, padding: "2px 8px" }}
+                onClick={mode === "compare" ? exportCompareBrief : exportCoachBrief}
+              >
+                {copiedBrief ? "Copied" : "Export Brief"}
+              </button>
+            </div>
+            <div className="scrollable-content">
+              {/* Single Mode Insights */}
+              {mode === "single" && report?.insights && (
+                <div style={{ marginBottom: 20 }}>
+                  {report.insights.map((ins, i) => (
+                    <div key={i} className="insight-card-modern">
+                      <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 6 }}>
+                        <div className="insight-title" style={{ color: "var(--c9-blue)", fontSize: 13 }}>{ins.title}</div>
+                        <span className="confidence-badge">{ins.type?.toUpperCase() || "AI"} CONF</span>
+                      </div>
+                      <div className="insight-evidence" style={{ fontSize: 12, color: "#cbd5e1" }}>{ins.evidence}</div>
+                      <div className="insight-counter" style={{ marginTop: 8, padding: "6px 10px", background: "rgba(0,174,239,0.05)", borderRadius: 6, borderLeft: "2px solid var(--c9-blue)" }}>
+                        <span style={{ fontSize: 10, textTransform: "uppercase", display: "block", color: "var(--muted)", marginBottom: 2 }}>Recommended Counter</span>
+                        {ins.anti_strat}
+                      </div>
                     </div>
-                    <span className="mono bar-val">
-                      {ab.casts} ({ab.pct_of_rounds}%)
-                    </span>
+                  ))}
+                </div>
+              )}
+
+              {/* Compare Mode Insights */}
+              {mode === "compare" && compareData && (
+                <div style={{ marginBottom: 20 }}>
+                  <div className="possession-banner" style={{ background: "rgba(0,174,239,0.05)", border: "1px solid var(--border)", marginBottom: 16 }}>
+                    <div className="ai-metric-label">
+                      <span>HEAD-TO-HEAD HISTORY</span>
+                    </div>
+                    <div className="mono" style={{ fontSize: 12, marginTop: 4 }}>
+                      {compareData.head_to_head.maps_played} {compareData.head_to_head.maps_played === 1 ? "Match" : "Matches"}: {compareData.team_a.summary.team_name} {compareData.head_to_head.team_a_wins} - {compareData.head_to_head.team_b_wins} {compareData.team_b.summary.team_name}
+                    </div>
                   </div>
-                ))}
-                {!breakdown.length && (
-                  <div className="muted">
-                    No ability casts match the current filters.
+                  
+                  {(!compareData.matchup_edges || compareData.matchup_edges.length === 0 || compareData.team_b.summary.rounds_analyzed === 0) ? (
+                    <div className="insight-card-modern" style={{ textAlign: "center", padding: "30px 20px" }}>
+                      <div className="muted mono" style={{ fontSize: 11, marginBottom: 10 }}>INSUFFICIENT MATCHUP DATA</div>
+                      <p style={{ fontSize: 12, color: "#94a3b8" }}>
+                        {compareData.team_b.summary.rounds_analyzed === 0 
+                          ? `No recorded rounds for ${compareData.team_b.summary.team_name} on ${filters.map_name.toUpperCase()}.`
+                          : "Not enough shared tactical patterns to generate head-to-head matchup edges."}
+                      </p>
+                      <button 
+                        className="preset-btn" 
+                        style={{ marginTop: 15 }}
+                        onClick={() => updateFilter("map_name", "all")}
+                      >
+                        View All Maps
+                      </button>
+                    </div>
+                  ) : (
+                    compareData.matchup_edges.map((ins, i) => (
+                      <div key={i} className="insight-card-modern">
+                        <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 6 }}>
+                          <div className="insight-title" style={{ color: "var(--accent-cyan)", fontSize: 13 }}>{ins.title}</div>
+                          <span className="confidence-badge" style={{ background: "rgba(6,182,212,0.1)", color: "var(--accent-cyan)", borderColor: "rgba(6,182,212,0.2)" }}>MATCHUP EDGE</span>
+                        </div>
+                        <div className="insight-evidence" style={{ fontSize: 12, color: "#cbd5e1" }}>{ins.evidence}</div>
+                        <div className="insight-counter" style={{ marginTop: 8, padding: "6px 10px", background: "rgba(6,182,212,0.05)", borderRadius: 6, borderLeft: "2px solid var(--accent-cyan)" }}>
+                          <span style={{ fontSize: 10, textTransform: "uppercase", display: "block", color: "var(--muted)", marginBottom: 2 }}>Anti-Strat Gameplan</span>
+                          {ins.anti_strat}
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              )}
+
+              {/* Common Operator Section (if data available) */}
+              {op && mode === "single" && (
+                <div className="card" style={{ background: "transparent", border: "none", padding: 0 }}>
+                  <div className="ai-metric-label" style={{ marginBottom: 12 }}>
+                    <span>OPERATOR TENDENCY</span>
+                    <span className="mono">{op.sniper_rounds}/{op.total_rounds} RNDS</span>
                   </div>
-                )}
-              </div>
+                  
+                  <div className="ai-metric-row">
+                    <div className="ai-metric-label">
+                      <span>Win Rate Impact</span>
+                      <span className="mono">
+                        {(op.win_rate_with_sniper_pct - op.win_rate_without_sniper_pct) > 0 ? "+" : ""}
+                        {(op.win_rate_with_sniper_pct - op.win_rate_without_sniper_pct).toFixed(1)}%
+                      </span>
+                    </div>
+                    <div className="ai-progress-bg">
+                      <div className="ai-progress-fill" style={{ width: `${op.win_rate_with_sniper_pct}%`, background: op.win_rate_with_sniper_pct > op.win_rate_without_sniper_pct ? "var(--accent-emerald)" : "var(--accent-amber)" }} />
+                    </div>
+                  </div>
+
+                  <div className="stat-grid" style={{ gridTemplateColumns: "1fr 1fr", gap: 8, marginBottom: 16 }}>
+                    <div className="stat-box" style={{ padding: "8px 12px" }}>
+                      <span>Loadout Avg</span>
+                      <strong className="mono" style={{ fontSize: 14 }}>{op.avg_loadout_sniper_rounds}</strong>
+                    </div>
+                    <div className="stat-box" style={{ padding: "8px 12px" }}>
+                      <span>Sniper Share</span>
+                      <strong className="mono" style={{ fontSize: 14 }}>{op.sniper_rate_pct}%</strong>
+                    </div>
+                  </div>
+
+                  <div className="ai-metric-label" style={{ marginBottom: 8 }}>
+                    <span>TIMING PROFILE</span>
+                  </div>
+                  <div className="bars-wrap" style={{ gap: 6 }}>
+                    {op.timing_buckets.map((tb) => (
+                      <div key={tb.bucket} className="bar-row" style={{ gridTemplateColumns: "60px 1fr 60px" }}>
+                        <span className="mono" style={{ fontSize: 10 }}>{tb.bucket}</span>
+                        <div className="bar-track" style={{ height: 6 }}>
+                          <div
+                            className="bar-fill danger"
+                            style={{ width: `${tb.pct}%` }}
+                          />
+                        </div>
+                        <span className="mono" style={{ fontSize: 10, textAlign: "right" }}>{tb.pct}%</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {breakdown.length > 0 && mode === "single" && (
+                <div style={{ marginTop: 20 }}>
+                  <div className="ai-metric-label" style={{ marginBottom: 12 }}>
+                    <span>ABILITY USAGE BREAKDOWN</span>
+                  </div>
+                  <div className="bars-wrap" style={{ gap: 8 }}>
+                    {breakdown.slice(0, 6).map((ab) => (
+                      <div key={`${ab.ability}-${ab.category}`} className="bar-row" style={{ gridTemplateColumns: "100px 1fr 45px" }}>
+                        <span className="bar-label" style={{ fontSize: 10 }}>
+                          <i className="dot" style={{ background: CATEGORY_COLORS[ab.category] || "#94a3b8", width: 6, height: 6 }} />
+                          {ab.ability}
+                        </span>
+                        <div className="bar-track" style={{ height: 5 }}>
+                          <div
+                            className={`bar-fill ${ab.category}`}
+                            style={{ width: `${ab.pct_of_rounds}%` }}
+                          />
+                        </div>
+                        <span className="mono" style={{ fontSize: 10, textAlign: "right" }}>{ab.pct_of_rounds}%</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
-        </main>
+        </aside>
+      </div>
+
+      {(loading || error) && (
+        <div className="status-banner glass-panel" style={{ position: "fixed", bottom: 20, left: "50%", transform: "translateX(-50%)", zIndex: 1000, border: "1px solid var(--c9-blue)" }}>
+          {error || "Updating tactical feed..."}
+        </div>
       )}
     </div>
   );

@@ -2,7 +2,7 @@
 
 > Submission for **Cloud9 x JetBrains: Sky's The Limit Hackathon 2026** (Category 1: VALORANT Tactical Scouting + Bonus AI Workflow Story).
 
-ValScout C9 turns raw GRID VALORANT `.jsonl.zst` event feeds and 3D ability supplements into **coach-friendly interactive heatmaps, Sentinel utility hotspot tables, Operator timing profiles, and data-backed Anti-Strat / Self-Scouting briefs** — with zero chatbot clutter.
+ValScout C9 turns raw GRID VALORANT `.jsonl.zst` event feeds into a **sleek "Command Center" geo-intelligence platform** featuring coach-friendly interactive heatmaps, Sentinel utility hotspot tables, Operator timing profiles, and data-backed Anti-Strat briefs — all wrapped in a futuristic, glassmorphism-inspired tactical UI.
 
 ---
 
