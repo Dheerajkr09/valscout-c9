@@ -2,7 +2,19 @@
 
 > Submission for **Cloud9 x JetBrains: Sky's The Limit Hackathon 2026** (Category 1: VALORANT Tactical Scouting + Bonus AI Workflow Story).
 
-ValScout C9 turns raw GRID VALORANT `.jsonl.zst` event feeds into a **sleek "Command Center" geo-intelligence platform** featuring coach-friendly interactive heatmaps, Sentinel utility hotspot tables, Operator timing profiles, and data-backed Anti-Strat briefs — all wrapped in a futuristic, glassmorphism-inspired tactical UI.
+ValScout C9 turns official GRID VALORANT `.jsonl.zst` match telemetry into a live **3-column Tactical Command Center** featuring official minimap callout heatmaps, Sentinel utility anchors, Operator timing profiles, head-to-head team comparison, and one-click anti-strat coaching briefs.
+
+---
+
+## Live Demo & Links
+
+| Resource | Link |
+| :--- | :--- |
+| **Live Interactive App** | **https://dheerajkr-valscout-c9.hf.space/** |
+| **Hugging Face Space** | https://huggingface.co/spaces/Dheerajkr/valscout-c9 |
+| **Demo Video (< 3 min)** | https://youtu.be/uUT0ytFpktQ |
+| **API Health Check** | https://dheerajkr-valscout-c9.hf.space/api/health |
+| **Bonus AI Workflow Story** | [AI_SHOWCASE.md](AI_SHOWCASE.md) |
 
 ---
 
@@ -25,70 +37,31 @@ ValScout C9 turns raw GRID VALORANT `.jsonl.zst` event feeds into a **sleek "Com
 ## Key Capabilities
 
 1. **Official Map Blueprints & Callout Priority Engine (`backend/analytics.py`, `backend/map_callouts.py`)**
-   - Projects GRID `(x, y)` positions and 3D aim vectors `(vx, vy)` onto **official Riot minimap transforms & named spatial callouts** (`B Tower`, `Attacker Bridge`, `B Site`, `A Main`, etc.) across all 13 maps (`Fracture`, `Lotus`, `Haven`, `Ascent`, `Bind`, `Split`, `Breeze`, `Abyss`, `Sunset`, `Pearl`, `Summit`, `Icebox`, `Corrode`), with graceful fallback if offline.
-   - Prioritizes **Placeable Sentinel utility** (`trapwire`, `spycam`, `cyber-cage`, `alarmbot`, `nanoswarm`, `turret`, `razorvine`, `arc-rose`, `trademark`, `sonic-sensor`), alongside Recon, Smokes, Stall, and Flashes.
-   - Joins `val-ability-supplements/*.jsonl.zst` to extract exact `interpolated` 3D cast coordinates and **aim direction vectors (`vx`, `vy`)** (respecting `quality` flags and `gap_exceeded` frame selection).
-2. **Cloud9 Self-Scout vs Opponent Compare Mode (`GET /api/compare`, `CompareView.jsx`)**
-   - Compares **Cloud9 vs Rival Pro Teams (`NRG`, `G2 Esports`, `Sentinels`, `100 Thieves`, etc.)** side-by-side with **Dual-Team Blueprint Overlays** (or **Cross-Map Overview** when `All Maps` is selected), **Pro Head-to-Head History**, **Contested Callouts Comparison**, **Matchup Edges & Anti-Strat Plan**, and **1-click `Copy Matchup Brief`** Markdown export.
+   - Projects GRID `(x, y)` coordinates and 3D aim vectors `(vx, vy)` onto **official Riot minimap transforms & named spatial callouts** (`B Tower`, `Attacker Bridge`, `B Site`, `A Rope`, etc.) across 13 VALORANT maps with graceful offline fallback.
+   - Prioritizes **Placeable Sentinel utility** (`trapwire`, `spycam`, `cyber-cage`, `alarmbot`, `nanoswarm`, `turret`, `razorvine`, `arc-rose`, `trademark`, `sonic-sensor`) alongside Recon, Smokes, Stall, and Flashes.
+   - Joins `val-ability-supplements/*.jsonl.zst` to extract exact `interpolated` 3D cast positions and **aim vectors (`vx`, `vy`)** while honoring `quality` flags and `gap_exceeded` frame rules.
+2. **Self-Scout vs Opponent Compare Mode (`GET /api/compare`, `CompareView.jsx`)**
+   - Compares **Cloud9 vs Rival Pro Teams (`NRG`, `G2 Esports`, `Sentinels`, `100 Thieves`, etc.)** side-by-side with **Dual-Team Blueprint Overlays**, **Cross-Map Overview** (`All Maps`), **Pro Head-to-Head History**, **Contested Callout Deltas**, **Matchup Edges**, and **1-click `Export Brief`** Markdown copy.
 3. **Operator & Sniper Tendency Profiler**
-   - Tracks `operator`, `outlaw`, and `marshal` possession from `round-ended-freezetime` inventories and `player-pickedUp-item` events.
-   - Compares **Round Win Rate WITH vs WITHOUT Sniper**, team economy (`avg_loadout` in credits), **Primary vs Rotational possession**, and post-freezetime engagement timing (`0–20s`, `20–40s`, `40s+`).
-4. **Judge-Ready Full-Dataset Scale Guard (`backend/ingest.py`)**
-   - Uses parallel `ThreadPoolExecutor` batch loading (`load_series_batch`) plus automatic sampling protection (`DEFAULT_UNFILTERED_SERIES_CAP = 30` / `limit_series`) so unfiltered queries across the full 857-series GRID dataset remain fast while keeping per-team filtering at 100% coverage.
-5. **Coach Actionable Scouting Briefs + Interactive Map Inspector**
-   - Auto-generates **Cloud9 Self-Scout** and **Opponent Anti-Strat** insight cards citing exact evidence (`k/N rounds`, official map callout, timing peak) + counter-play recommendations, paired with click-to-pin `.map-inspector-bar` telemetry and **Copy Coach Brief**.
+   - Tracks `operator`, `outlaw`, and `marshal` rounds from `round-ended-freezetime` inventories and `player-pickedUp-item` events.
+   - Evaluates **Round Win-Rate Impact**, team economy (`avg_loadout`), **Primary vs Rotational share**, and post-freezetime engagement timing (`0–20s`, `20–40s`, `40s+`).
+4. **Actionable Insights, Pinning & Scale Guard (`backend/ingest.py`)**
+   - Parallel `ThreadPoolExecutor` ingestion with `select_series_with_guard` (`DEFAULT_UNFILTERED_SERIES_CAP = 30`) keeps unfiltered 857-series queries responsive while preserving 100% per-team coverage.
+   - Interactive SVG layer toggles (`Blueprint`, `Callouts`, `Glow`, `Anchors`, `Casts`, `Vectors`, `Snipers`), click-to-pin HUD inspector, and automated self-scout counter-play cards.
 
-### Sample Verified Insight (`Cloud9` on `Fracture`, 3 Series / 66 Rounds)
-- **Utility Anchors:** `Cloud9` casts `spycam` (`placeable`, `cypher`) at **`B Tower`** `[GRID (9373, -5413)]` in `12/66 rounds (18.2%)` (`0–20s` peak), **`Attacker Bridge`** `trapwire` in `11/66 (16.7%)`, and **`B Site`** `cyber-cage` in `10/66 (15.2%)`.
-- **Operator / Sniper:** `OXY` holds `60.0%` of sniper rounds (`5/66` total rounds, avg loadout `5212` credits vs `3433` credits in non-sniper rounds, `+5.9%` round win-rate delta).
-- **Head-to-Head (`Cloud9` vs `NRG` on `Fracture`):** `2 maps played — Cloud9 2 : 0 NRG` (`13-5`, `14-12`).
-
----
-
-## Tech Stack & JetBrains Tooling
-- **IDE & AI Agent:** Built in **JetBrains PyCharm Pro 2025.2.5** with **Junie Ultimate** (`.idea/` project config + [`.junie/guidelines.md`](.junie/guidelines.md)). See [AI_SHOWCASE.md](AI_SHOWCASE.md) for the full agentic workflow write-up.
-- **Backend:** Python 3.11+, FastAPI, Zstandard streaming (`zstandard`), Pydantic, Pytest (`backend/`, `tests/`).
-- **Frontend:** React 18, Vite, interactive SVG 2D tactical map & density gradients (`frontend/`).
+### Sample Verified Telemetry (`Cloud9` on `Fracture`, 3 Series / 66 Rounds)
+- **Top Utility Anchors:** `spycam` (`cypher`, placeable) at **`B Tower`** `[GRID (9373, -5413)]` in `12/66 rounds (18.2%)` (`0–20s` peak), `trapwire` at **`Attacker Bridge`** in `11/66 (16.7%)`, and `cyber-cage` at **`B Site`** in `10/66 (15.2%)`.
+- **Operator Focus:** `OXY` holds `60.0%` of sniper rounds (`5/66` rounds, `5212` avg loadout credits, `+5.9%` win-rate delta).
+- **Head-to-Head (`Cloud9` vs `NRG` on `Fracture`):** `Cloud9 2 – 0 NRG` (`13-5`, `14-12`).
 
 ---
 
-## Local Setup (Data Kept Outside Repo)
+## Tech Stack, Data Hygiene & Verification
 
-> **Data License Compliance:** Proprietary GRID data (`stl-hackathon-2026-grid-starter`) is strictly kept **outside** this repository and excluded via `.gitignore`.
-
-1. **Clone the official dataset next to this repository:**
-   ```bash
-   cd ..
-   git clone https://github.com/cloud9esports/stl-hackathon-2026-grid-starter.git
-   ```
-   *(Or sparse-checkout `meta/`, `val/`, and `val-ability-supplements/`.)*
-
-2. **Install Python backend dependencies:**
-   ```bash
-   cd c9-val-scout
-   python -m venv .venv
-   # Windows: .venv\Scripts\activate  |  macOS/Linux: source .venv/bin/activate
-   pip install -r requirements.txt
-   ```
-
-3. **Build the React UI (one-time or use Vite dev server):**
-   ```bash
-   cd frontend
-   npm install
-   npm run build
-   cd ..
-   ```
-
-4. **Run the complete app (single command serves UI + API at `http://127.0.0.1:8000/`):**
-   ```bash
-   uvicorn backend.main:app --reload
-   ```
-   *(Optional: set `STL_DATA_DIR=/path/to/stl-hackathon-2026-grid-starter` if cloned elsewhere.)*
-
-5. **Run automated tests:**
-   ```bash
-   pytest tests/test_scout.py -v
-   ```
+- **IDE & AI Engineering:** Built in **JetBrains PyCharm Pro 2025.2.5** with **Junie Ultimate** (`.idea/`, [`.junie/guidelines.md`](.junie/guidelines.md), and [AI_SHOWCASE.md](AI_SHOWCASE.md)).
+- **Backend:** Python 3.11+, FastAPI, Zstandard streaming (`zstandard`), Pydantic, Pytest (`5/5` passing via `pytest tests/test_scout.py -v`).
+- **Frontend:** React 18, Vite, interactive SVG tactical maps (`frontend/`).
+- **Data License Compliance:** Proprietary GRID `.jsonl.zst` and `.csv` data is strictly excluded from version control via `.gitignore` and verified by `test_no_proprietary_data_tracked_in_git`. Live deployments use `deploy/start.py` (or `Dockerfile`) to load Cloud9's official starter subset cleanly at runtime into `/tmp`.
 
 ---
 
@@ -96,12 +69,17 @@ ValScout C9 turns raw GRID VALORANT `.jsonl.zst` event feeds into a **sleek "Com
 ```
 c9-val-scout/
 ├── LICENSE                 # MIT License
-├── README.md               # Architecture & setup guide
+├── README.md               # Overview, live demo links & architecture
 ├── AI_SHOWCASE.md          # Bonus Prize AI workflow case study + Junie screenshots
+├── Dockerfile              # Multi-stage React build + FastAPI Uvicorn container
+├── .dockerignore           # Keeps local caches & proprietary files out of images
 ├── .junie/
 │   └── guidelines.md       # Project rules & verification commands generated by Junie
 ├── .idea/                  # PyCharm Pro project configuration
 ├── requirements.txt        # Python dependencies
+├── deploy/
+│   ├── series_subset.txt   # 28 GRID match IDs for runtime sparse bootstrap
+│   └── start.py            # Runtime sparse fetch + cache prewarm + Uvicorn boot
 ├── backend/
 │   ├── config.py           # STL_DATA_DIR, ability taxonomy & agent fallbacks
 │   ├── map_callouts.py     # Official VALORANT minimap transforms & callout geometry
