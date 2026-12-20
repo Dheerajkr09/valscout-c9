@@ -1,0 +1,14 @@
+.git/
+.venv/
+venv/
+.cache/
+.pytest_cache/
+__pycache__/
+*.pyc
+.idea/
+.junie/
+frontend/node_modules/
+frontend/dist/
+docs/
+FRONTEND_CHANGES.md
+AI_SHOWCASE.md
